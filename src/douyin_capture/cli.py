@@ -47,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         help="Keep the browser open for this many seconds instead of waiting for Enter",
     )
+    login_profile.add_argument(
+        "--no-auto-login",
+        action="store_true",
+        help="Do not try to click Douyin login / scan-login controls automatically",
+    )
 
     return parser
 
@@ -108,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
                 account_id=args.account_id,
                 url=args.url,
                 hold_seconds=args.hold_seconds,
+                auto_login=not args.no_auto_login,
             )
         except (BrowserLaunchError, PatchrightUnavailableError) as exc:
             print(str(exc), file=sys.stderr)

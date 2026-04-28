@@ -112,8 +112,15 @@ class CliInvocationTests(unittest.TestCase):
             def __init__(self, profile_root: Path, *, headless: bool = False, **kwargs) -> None:
                 calls.append(("init", profile_root, headless))
 
-            def open_profile(self, *, account_id: str, url: str, hold_seconds: float | None) -> None:
-                calls.append(("open_profile", account_id, url, hold_seconds))
+            def open_profile(
+                self,
+                *,
+                account_id: str,
+                url: str,
+                hold_seconds: float | None,
+                auto_login: bool,
+            ) -> None:
+                calls.append(("open_profile", account_id, url, hold_seconds, auto_login))
 
         with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
             with patch("sys.stdout"):
@@ -133,7 +140,7 @@ class CliInvocationTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(calls[0][0], "init")
-        self.assertEqual(calls[1], ("open_profile", "account-1", "https://www.douyin.com/", 0.0))
+        self.assertEqual(calls[1], ("open_profile", "account-1", "https://www.douyin.com/", 0.0, True))
 
     def test_capture_url_passes_wait_seconds_to_real_worker(self) -> None:
         calls = []

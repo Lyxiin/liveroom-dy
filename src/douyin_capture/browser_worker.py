@@ -40,6 +40,51 @@ class DryRunBrowserWorker:
         )
 
 
+def prepare_douyin_login(page) -> bool:
+    """Best-effort click path to reveal Douyin's QR login panel."""
+    page.wait_for_timeout(1500)
+    clicked_login = _click_first_visible(
+        page,
+        [
+            "text=登录",
+            "button:has-text('登录')",
+            "[class*=login]:has-text('登录')",
+            "[class*=Login]:has-text('登录')",
+        ],
+    )
+    page.wait_for_timeout(1200)
+    clicked_scan = _click_first_visible(
+        page,
+        [
+            "text=扫码登录",
+            "text=扫码",
+            "button:has-text('扫码登录')",
+            "[class*=scan]:has-text('扫码')",
+            "[class*=Scan]:has-text('扫码')",
+        ],
+    )
+    page.wait_for_timeout(1200)
+    return clicked_login or clicked_scan
+
+
+def _click_first_visible(page, selectors: list[str], *, timeout_ms: int = 2500) -> bool:
+    for selector in selectors:
+        try:
+            locator = page.locator(selector)
+            count = min(locator.count(), 5)
+        except Exception:
+            continue
+        for index in range(count):
+            candidate = locator.nth(index)
+            try:
+                if candidate.is_visible(timeout=timeout_ms):
+                    candidate.click(timeout=timeout_ms)
+                    return True
+            except Exception:
+                continue
+    return False
+
+
 class PatchrightBrowserWorker:
     def __init__(
         self,
@@ -99,6 +144,7 @@ class PatchrightBrowserWorker:
         account_id: str,
         url: str,
         hold_seconds: float | None = None,
+        auto_login: bool = True,
         prompt_fn: Callable[[str], str] = input,
     ) -> None:
         try:
@@ -119,6 +165,8 @@ class PatchrightBrowserWorker:
                 page = context.new_page()
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+                    if auto_login:
+                        prepare_douyin_login(page)
                     if hold_seconds is None:
                         prompt_fn("Log in in the opened browser, then press Enter here to close and save the profile...")
                     elif hold_seconds > 0:
