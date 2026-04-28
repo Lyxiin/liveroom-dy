@@ -39,13 +39,13 @@ class FakePage:
 
 
 class BrowserWorkerTests(unittest.TestCase):
-    def test_prepare_douyin_login_clicks_login_and_scan_login(self) -> None:
-        page = FakePage({"text=登录", "text=扫码登录"})
+    def test_prepare_douyin_login_clicks_login_agreement_and_scan_login(self) -> None:
+        page = FakePage({"text=登录", "label:has-text('同意')", "text=扫码登录"})
 
         result = prepare_douyin_login(page)
 
         self.assertTrue(result)
-        self.assertEqual(page.clicked, ["text=登录", "text=扫码登录"])
+        self.assertEqual(page.clicked, ["text=登录", "label:has-text('同意')", "text=扫码登录"])
         self.assertGreaterEqual(len(page.waits), 2)
 
 

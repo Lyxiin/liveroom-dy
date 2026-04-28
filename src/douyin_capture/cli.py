@@ -37,6 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
     capture_url.add_argument("--dry-run", action="store_true", help="Write a sample PNG without opening a browser")
     capture_url.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
     capture_url.add_argument("--wait-seconds", type=float, default=0, help="Wait after page load before screenshot")
+    capture_url.add_argument(
+        "--browser-channel",
+        choices=["chrome", "msedge"],
+        help="Use an installed browser channel instead of bundled Chromium",
+    )
 
     login_profile = subparsers.add_parser("login-profile", help="Open a persistent browser profile for manual login")
     login_profile.add_argument("--account-id", required=True)
@@ -51,6 +56,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-auto-login",
         action="store_true",
         help="Do not try to click Douyin login / scan-login controls automatically",
+    )
+    login_profile.add_argument(
+        "--browser-channel",
+        choices=["chrome", "msedge"],
+        help="Use an installed browser channel instead of bundled Chromium",
     )
 
     return parser
@@ -87,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
                 viewport=config.viewport,
                 wait_after_load_seconds=args.wait_seconds,
                 headless=args.headless,
+                browser_channel=args.browser_channel,
             )
         )
         try:
@@ -107,7 +118,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "login-profile":
         config = AppConfig.from_env()
         profile_root = args.profile_root or config.browser_profile_root
-        browser_worker = PatchrightBrowserWorker(profile_root, viewport=config.viewport)
+        browser_worker = PatchrightBrowserWorker(
+            profile_root,
+            viewport=config.viewport,
+            browser_channel=args.browser_channel,
+        )
         try:
             browser_worker.open_profile(
                 account_id=args.account_id,

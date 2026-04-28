@@ -53,6 +53,19 @@ def prepare_douyin_login(page) -> bool:
         ],
     )
     page.wait_for_timeout(1200)
+    clicked_agreement = _click_first_visible(
+        page,
+        [
+            "label:has-text('同意')",
+            "label:has-text('我已阅读')",
+            "label:has-text('用户协议')",
+            "[role=checkbox]",
+            "input[type=checkbox]",
+            "[class*=checkbox]",
+            "[class*=Checkbox]",
+        ],
+    )
+    page.wait_for_timeout(500)
     clicked_scan = _click_first_visible(
         page,
         [
@@ -64,7 +77,7 @@ def prepare_douyin_login(page) -> bool:
         ],
     )
     page.wait_for_timeout(1200)
-    return clicked_login or clicked_scan
+    return clicked_login or clicked_agreement or clicked_scan
 
 
 def _click_first_visible(page, selectors: list[str], *, timeout_ms: int = 2500) -> bool:
@@ -94,12 +107,14 @@ class PatchrightBrowserWorker:
         timeout_ms: int = 30_000,
         wait_after_load_seconds: float = 0,
         headless: bool = False,
+        browser_channel: str | None = None,
     ) -> None:
         self.profile_root = Path(profile_root)
         self.viewport = viewport
         self.timeout_ms = timeout_ms
         self.wait_after_load_seconds = wait_after_load_seconds
         self.headless = headless
+        self.browser_channel = browser_channel
 
     def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
         try:
@@ -115,6 +130,7 @@ class PatchrightBrowserWorker:
             with sync_playwright() as playwright:
                 context = playwright.chromium.launch_persistent_context(
                     user_data_dir=str(profile_path),
+                    channel=self.browser_channel,
                     headless=self.headless,
                     viewport={"width": self.viewport[0], "height": self.viewport[1]},
                 )
@@ -159,6 +175,7 @@ class PatchrightBrowserWorker:
             with sync_playwright() as playwright:
                 context = playwright.chromium.launch_persistent_context(
                     user_data_dir=str(profile_path),
+                    channel=self.browser_channel,
                     headless=False,
                     viewport={"width": self.viewport[0], "height": self.viewport[1]},
                 )

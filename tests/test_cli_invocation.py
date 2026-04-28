@@ -109,8 +109,15 @@ class CliInvocationTests(unittest.TestCase):
         calls = []
 
         class FakeWorker:
-            def __init__(self, profile_root: Path, *, headless: bool = False, **kwargs) -> None:
-                calls.append(("init", profile_root, headless))
+            def __init__(
+                self,
+                profile_root: Path,
+                *,
+                headless: bool = False,
+                browser_channel: str | None = None,
+                **kwargs,
+            ) -> None:
+                calls.append(("init", profile_root, headless, browser_channel))
 
             def open_profile(
                 self,
@@ -131,15 +138,18 @@ class CliInvocationTests(unittest.TestCase):
                         "account-1",
                         "--profile-root",
                         str(Path.cwd() / ".test-runtime" / "profiles"),
-                        "--url",
-                        "https://www.douyin.com/",
-                        "--hold-seconds",
-                        "0",
-                    ]
-                )
+                    "--url",
+                    "https://www.douyin.com/",
+                    "--hold-seconds",
+                    "0",
+                    "--browser-channel",
+                    "msedge",
+                ]
+            )
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(calls[0][0], "init")
+        self.assertEqual(calls[0][3], "msedge")
         self.assertEqual(calls[1], ("open_profile", "account-1", "https://www.douyin.com/", 0.0, True))
 
     def test_capture_url_passes_wait_seconds_to_real_worker(self) -> None:
