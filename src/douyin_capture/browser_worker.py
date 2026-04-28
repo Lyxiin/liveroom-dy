@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 
 class PatchrightUnavailableError(RuntimeError):
@@ -45,11 +47,13 @@ class PatchrightBrowserWorker:
         *,
         viewport: tuple[int, int] = (1280, 720),
         timeout_ms: int = 30_000,
+        wait_after_load_seconds: float = 0,
         headless: bool = False,
     ) -> None:
         self.profile_root = Path(profile_root)
         self.viewport = viewport
         self.timeout_ms = timeout_ms
+        self.wait_after_load_seconds = wait_after_load_seconds
         self.headless = headless
 
     def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
@@ -72,12 +76,53 @@ class PatchrightBrowserWorker:
                 page = context.new_page()
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+                    if self.wait_after_load_seconds > 0:
+                        page.wait_for_timeout(self.wait_after_load_seconds * 1000)
                     page.screenshot(path=str(screenshot_path), full_page=False)
                     return BrowserCaptureResult(
                         final_url=page.url,
                         page_title=page.title(),
                         screenshot_path=str(screenshot_path),
                     )
+                finally:
+                    context.close()
+        except PermissionError as exc:
+            raise BrowserLaunchError(
+                "unable to launch browser: the current environment denied subprocess creation"
+            ) from exc
+        except Exception as exc:
+            raise BrowserLaunchError(f"unable to launch browser: {exc}") from exc
+
+    def open_profile(
+        self,
+        *,
+        account_id: str,
+        url: str,
+        hold_seconds: float | None = None,
+        prompt_fn: Callable[[str], str] = input,
+    ) -> None:
+        try:
+            from patchright.sync_api import sync_playwright
+        except ImportError as exc:
+            raise PatchrightUnavailableError("patchright is not installed in this environment") from exc
+
+        profile_path = self.profile_root / account_id
+        profile_path.mkdir(parents=True, exist_ok=True)
+
+        try:
+            with sync_playwright() as playwright:
+                context = playwright.chromium.launch_persistent_context(
+                    user_data_dir=str(profile_path),
+                    headless=False,
+                    viewport={"width": self.viewport[0], "height": self.viewport[1]},
+                )
+                page = context.new_page()
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+                    if hold_seconds is None:
+                        prompt_fn("Log in in the opened browser, then press Enter here to close and save the profile...")
+                    elif hold_seconds > 0:
+                        time.sleep(hold_seconds)
                 finally:
                     context.close()
         except PermissionError as exc:

@@ -36,6 +36,17 @@ def build_parser() -> argparse.ArgumentParser:
     capture_url.add_argument("--profile-root", type=Path)
     capture_url.add_argument("--dry-run", action="store_true", help="Write a sample PNG without opening a browser")
     capture_url.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
+    capture_url.add_argument("--wait-seconds", type=float, default=0, help="Wait after page load before screenshot")
+
+    login_profile = subparsers.add_parser("login-profile", help="Open a persistent browser profile for manual login")
+    login_profile.add_argument("--account-id", required=True)
+    login_profile.add_argument("--profile-root", type=Path)
+    login_profile.add_argument("--url", default="https://www.douyin.com/")
+    login_profile.add_argument(
+        "--hold-seconds",
+        type=float,
+        help="Keep the browser open for this many seconds instead of waiting for Enter",
+    )
 
     return parser
 
@@ -69,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
             else PatchrightBrowserWorker(
                 profile_root,
                 viewport=config.viewport,
+                wait_after_load_seconds=args.wait_seconds,
                 headless=args.headless,
             )
         )
@@ -85,6 +97,22 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return 1
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "login-profile":
+        config = AppConfig.from_env()
+        profile_root = args.profile_root or config.browser_profile_root
+        browser_worker = PatchrightBrowserWorker(profile_root, viewport=config.viewport)
+        try:
+            browser_worker.open_profile(
+                account_id=args.account_id,
+                url=args.url,
+                hold_seconds=args.hold_seconds,
+            )
+        except (BrowserLaunchError, PatchrightUnavailableError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(f"profile_saved={profile_root / args.account_id}")
         return 0
 
     parser.error(f"unknown command: {args.command}")

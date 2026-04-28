@@ -105,6 +105,81 @@ class CliInvocationTests(unittest.TestCase):
         stderr.write.assert_called()
         self.assertIn("unable to launch browser", stderr.write.call_args_list[0].args[0])
 
+    def test_login_profile_opens_persistent_profile(self) -> None:
+        calls = []
+
+        class FakeWorker:
+            def __init__(self, profile_root: Path, *, headless: bool = False, **kwargs) -> None:
+                calls.append(("init", profile_root, headless))
+
+            def open_profile(self, *, account_id: str, url: str, hold_seconds: float | None) -> None:
+                calls.append(("open_profile", account_id, url, hold_seconds))
+
+        with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
+            with patch("sys.stdout"):
+                exit_code = main(
+                    [
+                        "login-profile",
+                        "--account-id",
+                        "account-1",
+                        "--profile-root",
+                        str(Path.cwd() / ".test-runtime" / "profiles"),
+                        "--url",
+                        "https://www.douyin.com/",
+                        "--hold-seconds",
+                        "0",
+                    ]
+                )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(calls[0][0], "init")
+        self.assertEqual(calls[1], ("open_profile", "account-1", "https://www.douyin.com/", 0.0))
+
+    def test_capture_url_passes_wait_seconds_to_real_worker(self) -> None:
+        calls = []
+
+        class FakeWorker:
+            def __init__(
+                self,
+                profile_root: Path,
+                *,
+                viewport: tuple[int, int],
+                wait_after_load_seconds: float,
+                headless: bool = False,
+                **kwargs,
+            ) -> None:
+                calls.append(("init", profile_root, viewport, wait_after_load_seconds, headless))
+
+            def capture_url(self, *, account_id: str, url: str, screenshot_path: Path):
+                screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                screenshot_path.write_bytes(b"png")
+                from douyin_capture.browser_worker import BrowserCaptureResult
+
+                return BrowserCaptureResult(final_url=url, page_title="Fake", screenshot_path=str(screenshot_path))
+
+        output_dir = self._workspace_tmp("cli-wait-seconds")
+        with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
+            with patch("sys.stdout"):
+                exit_code = main(
+                    [
+                        "capture-url",
+                        "--url",
+                        "https://live.douyin.com/room-1",
+                        "--room-id",
+                        "room-1",
+                        "--account-id",
+                        "account-1",
+                        "--output-dir",
+                        str(output_dir),
+                        "--wait-seconds",
+                        "8",
+                    ]
+                )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(calls[0][2], (1280, 720))
+        self.assertEqual(calls[0][3], 8.0)
+
     def _workspace_tmp(self, name: str) -> Path:
         path = Path.cwd() / ".test-runtime" / name
         if path.exists():
