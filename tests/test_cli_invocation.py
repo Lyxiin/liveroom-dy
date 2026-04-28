@@ -77,6 +77,55 @@ class CliInvocationTests(unittest.TestCase):
         self.assertTrue(Path(payload["local_path"]).is_file())
         self.assertTrue(Path(payload["metadata_path"]).is_file())
 
+    def test_capture_csv_dry_run_reads_enabled_rooms_from_repo_root(self) -> None:
+        output_dir = self._workspace_tmp("cli-batch-dry-run-output")
+        profile_root = self._workspace_tmp("cli-batch-dry-run-profiles")
+        csv_path = self._workspace_tmp("cli-batch-dry-run-input") / "rooms.csv"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "room_id,url,priority,interval_seconds,enabled,account_group,notes",
+                    "room-a,https://live.douyin.com/room-a,10,600,true,,",
+                    "room-b,https://live.douyin.com/room-b,20,600,false,,",
+                    "room-c,https://live.douyin.com/room-c,30,600,true,,",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env.pop("PYTHONPATH", None)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "douyin_capture.cli",
+                "capture-csv",
+                "--dry-run",
+                "--rooms-csv",
+                str(csv_path),
+                "--account-id",
+                "account-1",
+                "--output-dir",
+                str(output_dir),
+                "--profile-root",
+                str(profile_root),
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["total_count"], 2)
+        self.assertEqual(payload["success_count"], 2)
+        self.assertEqual(payload["failure_count"], 0)
+        self.assertEqual([record["room_id"] for record in payload["records"]], ["room-a", "room-c"])
+        self.assertTrue(Path(payload["records"][0]["local_path"]).is_file())
+
     def test_capture_url_reports_browser_launch_error_without_traceback(self) -> None:
         class FailingWorker:
             def __init__(self, *args, **kwargs) -> None:

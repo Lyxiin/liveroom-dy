@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from douyin_capture.browser_worker import BrowserCaptureResult
-from douyin_capture.capture import capture_single_url
+from douyin_capture.capture import capture_rooms, capture_single_url
+from douyin_capture.models import LiveRoom
 
 
 PNG_BYTES = (
@@ -61,6 +62,36 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(saved_metadata["viewport_width"], 1280)
         self.assertEqual(saved_metadata["viewport_height"], 720)
         self.assertEqual(saved_metadata["screenshot_bytes"], len(PNG_BYTES))
+
+    def test_capture_rooms_returns_batch_summary_for_enabled_rooms(self) -> None:
+        output_dir = self._workspace_tmp("batch-capture")
+        rooms = [
+            LiveRoom("room-1", "https://live.douyin.com/room-1", priority=10),
+            LiveRoom("room-2", "https://live.douyin.com/room-2", priority=20),
+        ]
+        record_ids = iter(
+            [
+                "00000000-0000-0000-0000-000000000001",
+                "00000000-0000-0000-0000-000000000002",
+            ]
+        )
+
+        result = capture_rooms(
+            rooms=rooms,
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=FakeBrowserWorker(),
+            now_fn=lambda: datetime(2026, 4, 28, 9, 5, 6, tzinfo=ZoneInfo("Asia/Shanghai")),
+            record_id_factory=lambda: next(record_ids),
+            viewport=(1280, 720),
+        )
+
+        self.assertEqual(result.total_count, 2)
+        self.assertEqual(result.success_count, 2)
+        self.assertEqual(result.failure_count, 0)
+        self.assertEqual([record.room_id for record in result.records], ["room-1", "room-2"])
+        self.assertTrue(Path(result.records[0].local_path).is_file())
+        self.assertTrue(Path(result.records[1].metadata_path).is_file())
 
     def _workspace_tmp(self, name: str) -> Path:
         path = Path.cwd() / ".test-runtime" / name

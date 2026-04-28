@@ -1,0 +1,3 @@
+room_id,url,priority,interval_seconds,enabled,account_group,notes
+room-001,https://live.douyin.com/732146168843,10,600,true,,replace with your live room url
+room-002,https://live.douyin.com/example-room,20,600,false,,disabled sample row

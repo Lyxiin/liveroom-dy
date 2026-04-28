@@ -12,7 +12,7 @@ from douyin_capture.browser_worker import (
     PatchrightBrowserWorker,
     PatchrightUnavailableError,
 )
-from douyin_capture.capture import capture_single_url
+from douyin_capture.capture import capture_rooms, capture_single_url
 from douyin_capture.config import AppConfig
 from douyin_capture.room_list import load_rooms_csv
 
@@ -38,6 +38,21 @@ def build_parser() -> argparse.ArgumentParser:
     capture_url.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
     capture_url.add_argument("--wait-seconds", type=float, default=0, help="Wait after page load before screenshot")
     capture_url.add_argument(
+        "--browser-channel",
+        choices=["chrome", "msedge"],
+        help="Use an installed browser channel instead of bundled Chromium",
+    )
+
+    capture_csv = subparsers.add_parser("capture-csv", help="Capture enabled rooms from a CSV file locally")
+    capture_csv.add_argument("--rooms-csv", required=True, type=Path)
+    capture_csv.add_argument("--account-id", required=True)
+    capture_csv.add_argument("--output-dir", type=Path)
+    capture_csv.add_argument("--profile-root", type=Path)
+    capture_csv.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
+    capture_csv.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
+    capture_csv.add_argument("--wait-seconds", type=float, default=0, help="Wait after page load before each screenshot")
+    capture_csv.add_argument("--limit", type=int, help="Capture only the first N enabled rooms")
+    capture_csv.add_argument(
         "--browser-channel",
         choices=["chrome", "msedge"],
         help="Use an installed browser channel instead of bundled Chromium",
@@ -125,6 +140,37 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0
+
+    if args.command == "capture-csv":
+        config = AppConfig.from_env()
+        rooms = load_rooms_csv(
+            args.rooms_csv,
+            min_interval_seconds=config.min_interval_seconds,
+            default_interval_seconds=config.default_interval_seconds,
+        )
+        output_dir = args.output_dir or config.capture_output_dir
+        profile_root = args.profile_root or config.browser_profile_root
+        browser_worker = (
+            DryRunBrowserWorker()
+            if args.dry_run
+            else PatchrightBrowserWorker(
+                profile_root,
+                viewport=config.viewport,
+                wait_after_load_seconds=args.wait_seconds,
+                headless=args.headless,
+                browser_channel=args.browser_channel,
+            )
+        )
+        result = capture_rooms(
+            rooms=rooms,
+            account_id=args.account_id,
+            output_dir=output_dir,
+            browser_worker=browser_worker,
+            viewport=config.viewport,
+            limit=args.limit,
+        )
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.failure_count == 0 else 1
 
     if args.command == "login-profile":
         config = AppConfig.from_env()

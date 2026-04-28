@@ -7,7 +7,7 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from douyin_capture.browser_worker import BrowserCaptureResult
-from douyin_capture.models import CaptureMetadata, CaptureStatus
+from douyin_capture.models import CaptureMetadata, CaptureStatus, LiveRoom
 from douyin_capture.storage.local import LocalCaptureStorage
 from douyin_capture.time_utils import now_shanghai
 
@@ -40,6 +40,40 @@ class SingleCaptureResult:
             "screenshot_sha256": self.screenshot_sha256,
             "screenshot_bytes": self.screenshot_bytes,
             "captured_at": self.captured_at,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class BatchCaptureFailure:
+    room_id: str
+    url: str
+    error_code: str
+    error_message: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "room_id": self.room_id,
+            "url": self.url,
+            "error_code": self.error_code,
+            "error_message": self.error_message,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class BatchCaptureResult:
+    total_count: int
+    success_count: int
+    failure_count: int
+    records: list[SingleCaptureResult]
+    failures: list[BatchCaptureFailure]
+
+    def to_dict(self) -> dict[str, int | list[dict[str, str | int]] | list[dict[str, str]]]:
+        return {
+            "total_count": self.total_count,
+            "success_count": self.success_count,
+            "failure_count": self.failure_count,
+            "records": [record.to_dict() for record in self.records],
+            "failures": [failure.to_dict() for failure in self.failures],
         }
 
 
@@ -96,4 +130,54 @@ def capture_single_url(
         screenshot_sha256=saved.screenshot_sha256,
         screenshot_bytes=saved.screenshot_bytes,
         captured_at=captured_at.isoformat(),
+    )
+
+
+def capture_rooms(
+    *,
+    rooms: list[LiveRoom],
+    account_id: str,
+    output_dir: Path,
+    browser_worker: BrowserWorker,
+    now_fn: Callable[[], datetime] = now_shanghai,
+    record_id_factory: Callable[[], str] | None = None,
+    viewport: tuple[int, int] = (1280, 720),
+    limit: int | None = None,
+) -> BatchCaptureResult:
+    selected_rooms = [room for room in rooms if room.enabled]
+    if limit is not None:
+        selected_rooms = selected_rooms[:limit]
+
+    records: list[SingleCaptureResult] = []
+    failures: list[BatchCaptureFailure] = []
+    for room in selected_rooms:
+        try:
+            records.append(
+                capture_single_url(
+                    room_id=room.room_id,
+                    url=room.url,
+                    account_id=account_id,
+                    output_dir=output_dir,
+                    browser_worker=browser_worker,
+                    now_fn=now_fn,
+                    record_id_factory=record_id_factory,
+                    viewport=viewport,
+                )
+            )
+        except Exception as exc:
+            failures.append(
+                BatchCaptureFailure(
+                    room_id=room.room_id,
+                    url=room.url,
+                    error_code=exc.__class__.__name__,
+                    error_message=str(exc),
+                )
+            )
+
+    return BatchCaptureResult(
+        total_count=len(selected_rooms),
+        success_count=len(records),
+        failure_count=len(failures),
+        records=records,
+        failures=failures,
     )

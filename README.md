@@ -29,6 +29,8 @@ python -m douyin_capture.cli capture-url --dry-run --url "https://live.douyin.co
 python -m douyin_capture.cli login-profile --account-id account-1 --profile-root .\data\profiles --url "https://www.douyin.com/"
 python -m douyin_capture.cli login-profile --account-id account-1 --profile-root .\data\profiles --url "https://www.douyin.com/" --browser-channel msedge --login-timeout-seconds 300 --debug-dir .\data\debug
 python -m douyin_capture.cli capture-url --url "https://live.douyin.com/room-1" --room-id room-1 --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output --wait-seconds 10
+python -m douyin_capture.cli capture-csv --rooms-csv .\rooms.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output --wait-seconds 10 --browser-channel msedge
+python -m douyin_capture.cli capture-csv --dry-run --rooms-csv .\rooms.example.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output
 ```
 
 ## 约束
