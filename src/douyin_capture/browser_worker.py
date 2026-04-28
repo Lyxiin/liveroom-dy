@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 
 class PatchrightUnavailableError(RuntimeError):
@@ -19,6 +19,22 @@ class BrowserCaptureResult:
     final_url: str
     page_title: str
     screenshot_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class LoginProfileResult:
+    profile_path: str
+    current_url: str
+    logged_in: bool
+    debug_screenshot_path: str | None = None
+
+    def to_dict(self) -> dict[str, bool | str | None]:
+        return {
+            "profile_path": self.profile_path,
+            "current_url": self.current_url,
+            "logged_in": self.logged_in,
+            "debug_screenshot_path": self.debug_screenshot_path,
+        }
 
 
 DRY_RUN_PNG_BYTES = (
@@ -78,6 +94,25 @@ def prepare_douyin_login(page) -> bool:
     )
     page.wait_for_timeout(1200)
     return clicked_login or clicked_agreement or clicked_scan
+
+
+def has_douyin_login_cookie(cookies: list[Mapping[str, object]]) -> bool:
+    login_cookie_tokens = (
+        "passport",
+        "sessionid",
+        "sid_guard",
+        "uid_tt",
+        "sso",
+        "login",
+    )
+    for cookie in cookies:
+        domain = str(cookie.get("domain", "")).lower()
+        name = str(cookie.get("name", "")).lower()
+        if "douyin.com" not in domain:
+            continue
+        if any(token in name for token in login_cookie_tokens):
+            return True
+    return False
 
 
 def _click_first_visible(page, selectors: list[str], *, timeout_ms: int = 2500) -> bool:
@@ -161,8 +196,10 @@ class PatchrightBrowserWorker:
         url: str,
         hold_seconds: float | None = None,
         auto_login: bool = True,
+        login_timeout_seconds: float = 300,
+        debug_dir: Path | None = None,
         prompt_fn: Callable[[str], str] = input,
-    ) -> None:
+    ) -> LoginProfileResult:
         try:
             from patchright.sync_api import sync_playwright
         except ImportError as exc:
@@ -184,10 +221,34 @@ class PatchrightBrowserWorker:
                     page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
                     if auto_login:
                         prepare_douyin_login(page)
+                    logged_in = False
                     if hold_seconds is None:
-                        prompt_fn("Log in in the opened browser, then press Enter here to close and save the profile...")
+                        print(
+                            "Scan and confirm login on your phone. "
+                            "This window will close automatically after login is detected; "
+                            "press Ctrl+C to stop."
+                        )
+                        logged_in = self._wait_for_login_cookie(
+                            context,
+                            page,
+                            timeout_seconds=login_timeout_seconds,
+                        )
                     elif hold_seconds > 0:
                         time.sleep(hold_seconds)
+                        logged_in = has_douyin_login_cookie(context.cookies())
+                    else:
+                        logged_in = has_douyin_login_cookie(context.cookies())
+                    debug_screenshot_path = self._save_debug_screenshot(
+                        page,
+                        account_id=account_id,
+                        debug_dir=debug_dir,
+                    )
+                    return LoginProfileResult(
+                        profile_path=str(profile_path),
+                        current_url=page.url,
+                        logged_in=logged_in,
+                        debug_screenshot_path=debug_screenshot_path,
+                    )
                 finally:
                     context.close()
         except PermissionError as exc:
@@ -196,3 +257,20 @@ class PatchrightBrowserWorker:
             ) from exc
         except Exception as exc:
             raise BrowserLaunchError(f"unable to launch browser: {exc}") from exc
+
+    def _wait_for_login_cookie(self, context, page, *, timeout_seconds: float) -> bool:
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            if has_douyin_login_cookie(context.cookies()):
+                return True
+            page.wait_for_timeout(1000)
+        return has_douyin_login_cookie(context.cookies())
+
+    def _save_debug_screenshot(self, page, *, account_id: str, debug_dir: Path | None) -> str | None:
+        if debug_dir is None:
+            return None
+        debug_dir = Path(debug_dir)
+        debug_dir.mkdir(parents=True, exist_ok=True)
+        screenshot_path = debug_dir / f"{account_id}-login.png"
+        page.screenshot(path=str(screenshot_path), full_page=False)
+        return str(screenshot_path)

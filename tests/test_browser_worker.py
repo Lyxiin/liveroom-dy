@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from douyin_capture.browser_worker import prepare_douyin_login
+from douyin_capture.browser_worker import has_douyin_login_cookie, prepare_douyin_login
 
 
 class FakeLocator:
@@ -47,6 +47,22 @@ class BrowserWorkerTests(unittest.TestCase):
         self.assertTrue(result)
         self.assertEqual(page.clicked, ["text=登录", "label:has-text('同意')", "text=扫码登录"])
         self.assertGreaterEqual(len(page.waits), 2)
+
+    def test_has_douyin_login_cookie_detects_passport_cookie(self) -> None:
+        cookies = [
+            {"name": "passport_csrf_token", "domain": ".douyin.com"},
+            {"name": "other", "domain": "example.com"},
+        ]
+
+        self.assertTrue(has_douyin_login_cookie(cookies))
+
+    def test_has_douyin_login_cookie_rejects_unrelated_cookies(self) -> None:
+        cookies = [
+            {"name": "other", "domain": ".douyin.com"},
+            {"name": "sessionid", "domain": ".example.com"},
+        ]
+
+        self.assertFalse(has_douyin_login_cookie(cookies))
 
 
 if __name__ == "__main__":

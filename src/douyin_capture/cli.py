@@ -62,6 +62,17 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["chrome", "msedge"],
         help="Use an installed browser channel instead of bundled Chromium",
     )
+    login_profile.add_argument(
+        "--login-timeout-seconds",
+        type=float,
+        default=300,
+        help="Maximum seconds to wait for Douyin login cookies after QR confirmation",
+    )
+    login_profile.add_argument(
+        "--debug-dir",
+        type=Path,
+        help="Save a login-page debug screenshot here before closing the browser",
+    )
 
     return parser
 
@@ -124,16 +135,18 @@ def main(argv: list[str] | None = None) -> int:
             browser_channel=args.browser_channel,
         )
         try:
-            browser_worker.open_profile(
+            result = browser_worker.open_profile(
                 account_id=args.account_id,
                 url=args.url,
                 hold_seconds=args.hold_seconds,
                 auto_login=not args.no_auto_login,
+                login_timeout_seconds=args.login_timeout_seconds,
+                debug_dir=args.debug_dir,
             )
         except (BrowserLaunchError, PatchrightUnavailableError) as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        print(f"profile_saved={profile_root / args.account_id}")
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0
 
     parser.error(f"unknown command: {args.command}")

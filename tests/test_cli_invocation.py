@@ -126,8 +126,28 @@ class CliInvocationTests(unittest.TestCase):
                 url: str,
                 hold_seconds: float | None,
                 auto_login: bool,
+                login_timeout_seconds: float,
+                debug_dir: Path | None,
             ) -> None:
-                calls.append(("open_profile", account_id, url, hold_seconds, auto_login))
+                calls.append(
+                    (
+                        "open_profile",
+                        account_id,
+                        url,
+                        hold_seconds,
+                        auto_login,
+                        login_timeout_seconds,
+                        debug_dir,
+                    )
+                )
+                from douyin_capture.browser_worker import LoginProfileResult
+
+                return LoginProfileResult(
+                    profile_path=str(Path.cwd() / ".test-runtime" / "profiles" / account_id),
+                    current_url=url,
+                    logged_in=False,
+                    debug_screenshot_path=None,
+                )
 
         with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
             with patch("sys.stdout"):
@@ -144,13 +164,28 @@ class CliInvocationTests(unittest.TestCase):
                     "0",
                     "--browser-channel",
                     "msedge",
+                    "--login-timeout-seconds",
+                    "12",
+                    "--debug-dir",
+                    str(Path.cwd() / ".test-runtime" / "debug-login"),
                 ]
             )
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(calls[0][0], "init")
         self.assertEqual(calls[0][3], "msedge")
-        self.assertEqual(calls[1], ("open_profile", "account-1", "https://www.douyin.com/", 0.0, True))
+        self.assertEqual(
+            calls[1],
+            (
+                "open_profile",
+                "account-1",
+                "https://www.douyin.com/",
+                0.0,
+                True,
+                12.0,
+                Path.cwd() / ".test-runtime" / "debug-login",
+            ),
+        )
 
     def test_capture_url_passes_wait_seconds_to_real_worker(self) -> None:
         calls = []
