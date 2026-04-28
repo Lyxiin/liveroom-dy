@@ -61,3 +61,13 @@ risk-probe waiting 600 seconds before round 2/3
 - 风控摸底报告：`.\docs\risk-control\douyin-risk-control-probe-report.md`
 
 只有报告中 3 轮均成功，且人工检查截图没有登录失效、验证页、访问限制或异常页面，才进入下一阶段。
+
+## 下一阶段
+
+低频单直播间摸底通过后，进入同账号多直播间矩阵摸底：
+
+```powershell
+.\scripts\risk-probe-matrix.cmd .\risk-probe-rooms.csv douyin-002-edge
+```
+
+矩阵摸底默认从多个直播间开始，频率按 `300,180,120,60,30,20,10` 秒递进，默认 `wait_seconds=8`。详细报告写入 `.\docs\risk-control\douyin-risk-control-matrix-report.md`。

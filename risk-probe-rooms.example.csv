@@ -1,0 +1,4 @@
+room_id,url,role,enabled,notes
+room-001,https://live.douyin.com/example-first,primary,true,replace with a live room URL
+room-002,https://live.douyin.com/example-second,secondary,true,replace with a live room URL
+room-003,https://live.douyin.com/example-third,secondary,true,replace with a live room URL

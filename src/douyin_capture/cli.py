@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 from douyin_capture.alerting import build_feishu_text_payload
@@ -14,6 +15,12 @@ from douyin_capture.browser_worker import (
 )
 from douyin_capture.capture import capture_rooms, capture_single_url
 from douyin_capture.config import AppConfig
+from douyin_capture.risk_matrix import (
+    DEFAULT_MATRIX_INTERVALS_SECONDS,
+    DEFAULT_MATRIX_WAIT_SECONDS,
+    load_matrix_rooms_csv,
+    run_risk_probe_matrix,
+)
 from douyin_capture.risk_probe import run_risk_probe
 from douyin_capture.room_list import load_rooms_csv
 
@@ -72,6 +79,30 @@ def build_parser() -> argparse.ArgumentParser:
     risk_probe.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
     risk_probe.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
     risk_probe.add_argument(
+        "--browser-channel",
+        choices=["chrome", "msedge"],
+        help="Use an installed browser channel instead of bundled Chromium",
+    )
+
+    risk_probe_matrix = subparsers.add_parser("risk-probe-matrix", help="Run multi-room risk probing")
+    risk_probe_matrix.add_argument("--rooms-csv", required=True, type=Path)
+    risk_probe_matrix.add_argument("--account-id", required=True)
+    risk_probe_matrix.add_argument("--output-dir", type=Path)
+    risk_probe_matrix.add_argument("--profile-root", type=Path)
+    risk_probe_matrix.add_argument(
+        "--report-path",
+        type=Path,
+        default=Path("docs/risk-control/douyin-risk-control-matrix-report.md"),
+    )
+    risk_probe_matrix.add_argument(
+        "--intervals",
+        default=",".join(str(interval) for interval in DEFAULT_MATRIX_INTERVALS_SECONDS),
+    )
+    risk_probe_matrix.add_argument("--rounds-per-room-per-interval", type=int, default=2)
+    risk_probe_matrix.add_argument("--wait-seconds", type=float, default=DEFAULT_MATRIX_WAIT_SECONDS)
+    risk_probe_matrix.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
+    risk_probe_matrix.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
+    risk_probe_matrix.add_argument(
         "--browser-channel",
         choices=["chrome", "msedge"],
         help="Use an installed browser channel instead of bundled Chromium",
@@ -225,6 +256,41 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if result.failure_count == 0 else 1
 
+    if args.command == "risk-probe-matrix":
+        config = AppConfig.from_env()
+        output_dir = args.output_dir or config.capture_output_dir
+        profile_root = args.profile_root or config.browser_profile_root
+        browser_worker = (
+            DryRunBrowserWorker()
+            if args.dry_run
+            else PatchrightBrowserWorker(
+                profile_root,
+                viewport=config.viewport,
+                wait_after_load_seconds=args.wait_seconds,
+                headless=args.headless,
+                browser_channel=args.browser_channel,
+            )
+        )
+        try:
+            rooms = load_matrix_rooms_csv(args.rooms_csv)
+            result = run_risk_probe_matrix(
+                rooms=rooms,
+                account_id=args.account_id,
+                output_dir=output_dir,
+                browser_worker=browser_worker,
+                intervals_seconds=_parse_intervals(args.intervals),
+                rounds_per_room_per_interval=args.rounds_per_room_per_interval,
+                report_path=args.report_path,
+                viewport=config.viewport,
+                sleep_fn=(lambda seconds: None) if args.dry_run else time.sleep,
+                progress_fn=_print_progress,
+            )
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.failure_count == 0 else 1
+
     if args.command == "login-profile":
         config = AppConfig.from_env()
         profile_root = args.profile_root or config.browser_profile_root
@@ -254,6 +320,16 @@ def main(argv: list[str] | None = None) -> int:
 
 def _print_progress(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
+
+
+def _parse_intervals(value: str) -> list[int]:
+    try:
+        intervals = [int(part.strip()) for part in value.split(",") if part.strip()]
+    except ValueError as exc:
+        raise ValueError("intervals must be comma-separated positive integers") from exc
+    if not intervals or any(interval <= 0 for interval in intervals):
+        raise ValueError("intervals must be comma-separated positive integers")
+    return intervals
 
 
 if __name__ == "__main__":

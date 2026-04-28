@@ -171,6 +171,61 @@ class CliInvocationTests(unittest.TestCase):
         self.assertIn("risk-probe round 1/1 success room_id=room-1", result.stderr)
         self.assertTrue(report_path.is_file())
 
+    def test_risk_probe_matrix_dry_run_generates_report_from_repo_root(self) -> None:
+        output_dir = self._workspace_tmp("cli-risk-matrix-output")
+        report_path = self._workspace_tmp("cli-risk-matrix-report") / "matrix-report.md"
+        csv_path = self._workspace_tmp("cli-risk-matrix-input") / "rooms.csv"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "room_id,url,role,enabled,notes",
+                    "room-a,https://live.douyin.com/room-a,primary,true,first",
+                    "room-b,https://live.douyin.com/room-b,secondary,true,second",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env.pop("PYTHONPATH", None)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "douyin_capture.cli",
+                "risk-probe-matrix",
+                "--dry-run",
+                "--rooms-csv",
+                str(csv_path),
+                "--account-id",
+                "account-1",
+                "--output-dir",
+                str(output_dir),
+                "--report-path",
+                str(report_path),
+                "--intervals",
+                "300,180",
+                "--rounds-per-room-per-interval",
+                "1",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["phase"], "risk_probe_matrix")
+        self.assertEqual(payload["passed_intervals"], [300, 180])
+        self.assertEqual(payload["success_count"], 4)
+        self.assertEqual(payload["failure_count"], 0)
+        self.assertEqual(payload["report_path"], str(report_path))
+        self.assertIn("risk-probe-matrix interval 300s started", result.stderr)
+        self.assertIn("risk-probe-matrix interval 180s room room-b round 1/1 success", result.stderr)
+        self.assertTrue(report_path.is_file())
+
     def test_capture_url_reports_browser_launch_error_without_traceback(self) -> None:
         class FailingWorker:
             def __init__(self, *args, **kwargs) -> None:

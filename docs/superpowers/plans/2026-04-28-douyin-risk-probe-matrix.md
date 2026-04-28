@@ -149,7 +149,7 @@ Parse intervals with a helper that rejects empty, non-integer, or non-positive v
 Create `scripts/risk-probe-matrix.cmd` with usage:
 
 ```cmd
-scripts\risk-probe-matrix.cmd risk-probe-rooms.csv douyin-002-edge
+scripts\risk-probe-matrix.cmd risk-probe-rooms.csv douyin-002-edge 2 8
 ```
 
 The wrapper should pass `--dry-run` when `DOUYIN_CAPTURE_DRY_RUN=1`.
@@ -189,7 +189,7 @@ Run:
 
 ```powershell
 $env:DOUYIN_CAPTURE_DRY_RUN='1'
-.\scripts\risk-probe-matrix.cmd .\risk-probe-rooms.example.csv douyin-002-edge 300,180 1
+.\scripts\risk-probe-matrix.cmd .\risk-probe-rooms.example.csv douyin-002-edge 1
 Remove-Item Env:\DOUYIN_CAPTURE_DRY_RUN
 ```
 
