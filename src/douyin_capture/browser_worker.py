@@ -19,6 +19,7 @@ class BrowserCaptureResult:
     final_url: str
     page_title: str
     screenshot_path: str
+    page_text_excerpt: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,11 +175,13 @@ class PatchrightBrowserWorker:
                     page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
                     if self.wait_after_load_seconds > 0:
                         page.wait_for_timeout(self.wait_after_load_seconds * 1000)
+                    page_text_excerpt = _read_page_text_excerpt(page)
                     page.screenshot(path=str(screenshot_path), full_page=False)
                     return BrowserCaptureResult(
                         final_url=page.url,
                         page_title=page.title(),
                         screenshot_path=str(screenshot_path),
+                        page_text_excerpt=page_text_excerpt,
                     )
                 finally:
                     context.close()
@@ -274,3 +277,11 @@ class PatchrightBrowserWorker:
         screenshot_path = debug_dir / f"{account_id}-login.png"
         page.screenshot(path=str(screenshot_path), full_page=False)
         return str(screenshot_path)
+
+
+def _read_page_text_excerpt(page, *, max_chars: int = 2000) -> str:
+    try:
+        text = page.locator("body").inner_text(timeout=2000)
+    except Exception:
+        return ""
+    return text[:max_chars]

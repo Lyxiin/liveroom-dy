@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from douyin_capture.browser_worker import BrowserCaptureResult
-from douyin_capture.capture import capture_rooms, capture_single_url
+from douyin_capture.capture import InvalidCaptureContentError, capture_rooms, capture_single_url
 from douyin_capture.models import LiveRoom
 
 
@@ -22,6 +22,9 @@ PNG_BYTES = (
 
 
 class FakeBrowserWorker:
+    def __init__(self, *, page_text_excerpt: str = "") -> None:
+        self.page_text_excerpt = page_text_excerpt
+
     def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
         screenshot_path.parent.mkdir(parents=True, exist_ok=True)
         screenshot_path.write_bytes(PNG_BYTES)
@@ -29,6 +32,7 @@ class FakeBrowserWorker:
             final_url=f"{url}?from=fake",
             page_title="Fake Live Room",
             screenshot_path=str(screenshot_path),
+            page_text_excerpt=self.page_text_excerpt,
         )
 
 
@@ -62,6 +66,25 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(saved_metadata["viewport_width"], 1280)
         self.assertEqual(saved_metadata["viewport_height"], 720)
         self.assertEqual(saved_metadata["screenshot_bytes"], len(PNG_BYTES))
+
+    def test_capture_single_url_rejects_server_error_page_content(self) -> None:
+        output_dir = self._workspace_tmp("single-url-abnormal-page")
+
+        with self.assertRaisesRegex(InvalidCaptureContentError, "服务器开小差了") as raised:
+            capture_single_url(
+                room_id="room-1",
+                url="https://live.douyin.com/room-1",
+                account_id="account-1",
+                output_dir=output_dir,
+                browser_worker=FakeBrowserWorker(page_text_excerpt="服务器开小差了，请稍后重试"),
+                now_fn=lambda: datetime(2026, 4, 28, 9, 5, 6, tzinfo=ZoneInfo("Asia/Shanghai")),
+                record_id_factory=lambda: "00000000-0000-0000-0000-000000000099",
+                viewport=(1280, 720),
+            )
+
+        self.assertEqual(raised.exception.stop_reason, "abnormal_page")
+        self.assertTrue(Path(raised.exception.screenshot_path).is_file())
+        self.assertFalse(list(output_dir.glob("douyin/live/**/*.json")))
 
     def test_capture_rooms_returns_batch_summary_for_enabled_rooms(self) -> None:
         output_dir = self._workspace_tmp("batch-capture")

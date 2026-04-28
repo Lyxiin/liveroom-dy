@@ -55,6 +55,16 @@ risk-probe waiting 600 seconds before round 2/3
 .\scripts\risk-probe-single.cmd "新的直播间URL" room-001 douyin-002-edge 3 600 10
 ```
 
+## 异常页时
+
+如果截图显示“服务器开小差了”，不要把本轮当作有效风控通过。先确认 URL 和直播状态：
+
+1. 手动打开该直播间 URL。
+2. 如果页面仍然异常或直播已结束，替换为新的正在直播 URL。
+3. 如果手动打开正常，再重新执行本流程。
+
+系统会把“服务器开小差了”“直播已结束”“扫码登录”等页面识别为无效截图，不写成功 JSON。
+
 ## 输出位置
 
 - 截图和元数据 JSON：`.\data\output`

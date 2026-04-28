@@ -12,9 +12,41 @@ from douyin_capture.storage.local import LocalCaptureStorage
 from douyin_capture.time_utils import now_shanghai
 
 
+ABNORMAL_CAPTURE_MARKERS = (
+    "服务器开小差了",
+    "请稍后重试",
+    "页面不存在",
+    "内容不存在",
+    "网络异常",
+    "访问过于频繁",
+    "操作过于频繁",
+    "安全验证",
+    "验证码登录",
+    "扫码登录",
+    "登录后免费畅享高清视频",
+    "直播已结束",
+    "暂未开播",
+)
+
+
 class BrowserWorker(Protocol):
     def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
         pass
+
+
+class InvalidCaptureContentError(RuntimeError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        screenshot_path: str,
+        marker: str,
+        stop_reason: str = "abnormal_page",
+    ) -> None:
+        super().__init__(message)
+        self.screenshot_path = screenshot_path
+        self.marker = marker
+        self.stop_reason = stop_reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +133,14 @@ def capture_single_url(
         url=url,
         screenshot_path=temp_screenshot_path,
     )
+    abnormal_marker = detect_abnormal_capture_page(browser_result)
+    if abnormal_marker is not None:
+        raise InvalidCaptureContentError(
+            f"captured abnormal page content: {abnormal_marker}",
+            screenshot_path=browser_result.screenshot_path,
+            marker=abnormal_marker,
+        )
+
     screenshot_bytes = Path(browser_result.screenshot_path).read_bytes()
     metadata = CaptureMetadata(
         record_id=record_id,
@@ -131,6 +171,20 @@ def capture_single_url(
         screenshot_bytes=saved.screenshot_bytes,
         captured_at=captured_at.isoformat(),
     )
+
+
+def detect_abnormal_capture_page(browser_result: BrowserCaptureResult) -> str | None:
+    page_text = "\n".join(
+        [
+            browser_result.final_url,
+            browser_result.page_title,
+            browser_result.page_text_excerpt,
+        ]
+    )
+    for marker in ABNORMAL_CAPTURE_MARKERS:
+        if marker in page_text:
+            return marker
+    return None
 
 
 def capture_rooms(

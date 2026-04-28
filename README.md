@@ -41,6 +41,8 @@ python -m douyin_capture.cli capture-csv --dry-run --rooms-csv .\rooms.example.c
 
 单直播间低频摸底通过后，执行 `.\scripts\risk-probe-matrix.cmd` 进入同账号多直播间矩阵摸底。默认频率为 `300,180,120,60,30,20,10` 秒，默认 `wait_seconds=8`。
 
+如果截图显示“服务器开小差了”、直播已结束或扫码登录页，本次采集会被标记为 `abnormal_page`，不会写入成功 JSON。处理方式是先替换或禁用异常 URL，再从当前摸底命令重新执行，不继续降频。
+
 ## 约束
 
 - `.env`、Cookie、账号 profile、截图产物和本地运行数据不得提交。

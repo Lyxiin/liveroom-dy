@@ -239,6 +239,8 @@ def run_risk_probe_matrix(
                     viewport=viewport,
                 )
             except Exception as exc:
+                failure_stop_reason = getattr(exc, "stop_reason", "interval_failed")
+                failure_screenshot_path = getattr(exc, "screenshot_path", None)
                 failure = MatrixCaptureFailure(
                     phase="multi_room_ramp",
                     interval_seconds=interval_seconds,
@@ -247,16 +249,17 @@ def run_risk_probe_matrix(
                     url=room.url,
                     error_code=exc.__class__.__name__,
                     error_message=str(exc),
-                    stop_reason="interval_failed",
+                    stop_reason=failure_stop_reason,
+                    screenshot_path=failure_screenshot_path,
                 )
                 interval_failures.append(failure)
                 all_failures.append(failure)
-                stop_reason = "interval_failed"
+                stop_reason = failure_stop_reason
                 _emit_progress(
                     progress_fn,
                     f"risk-probe-matrix interval {interval_seconds}s room {room.room_id} "
                     f"round {round_index}/{rounds_per_room_per_interval} failure "
-                    f"{failure.error_code}: {failure.error_message}",
+                    f"{failure.stop_reason} {failure.error_code}: {failure.error_message}",
                 )
                 break
 
@@ -281,7 +284,7 @@ def run_risk_probe_matrix(
                 success_count=len(interval_records),
                 failure_count=len(interval_failures),
                 passed=passed,
-                stop_reason=None if passed else "interval_failed",
+                stop_reason=None if passed else stop_reason,
                 records=interval_records,
                 failures=interval_failures,
             )
@@ -336,11 +339,7 @@ def render_risk_matrix_report(result: RiskMatrixResult) -> str:
         f"- `{record.room_id}` {record.captured_at} `{record.local_path}` `{record.metadata_path}`"
         for record in result.records
     ) or "- 无"
-    failures_text = "\n".join(
-        f"- `{failure.room_id}` interval={failure.interval_seconds}s "
-        f"{failure.error_code}: {failure.error_message}"
-        for failure in result.failures
-    ) or "- 无"
+    failures_text = "\n".join(_format_failure_report_line(failure) for failure in result.failures) or "- 无"
 
     return f"""# 抖音直播间多维风控摸底报告
 
@@ -388,6 +387,15 @@ def render_risk_matrix_report(result: RiskMatrixResult) -> str:
 def write_risk_matrix_report(result: RiskMatrixResult, report_path: Path) -> None:
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(render_risk_matrix_report(result), encoding="utf-8")
+
+
+def _format_failure_report_line(failure: MatrixCaptureFailure) -> str:
+    screenshot_text = f" screenshot=`{failure.screenshot_path}`" if failure.screenshot_path else ""
+    return (
+        f"- `{failure.room_id}` interval={failure.interval_seconds}s "
+        f"stop_reason={failure.stop_reason} {failure.error_code}: "
+        f"{failure.error_message}{screenshot_text}"
+    )
 
 
 def _risk_level(failures: list[MatrixCaptureFailure]) -> str:

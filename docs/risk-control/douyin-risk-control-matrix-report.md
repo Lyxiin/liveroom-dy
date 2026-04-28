@@ -9,6 +9,7 @@
 - 默认页面等待：`wait_seconds=8`。
 - 不做验证码破解、风控绕过、自动换 IP 或对抗式规避。
 - 出现登录失效、验证页、访问限制、异常跳转或连续失败时停止继续压测。
+- 截图内容出现“服务器开小差了”“直播已结束”“扫码登录”等异常页时，不视为频率通过。
 
 ## 推荐命令
 
@@ -39,6 +40,17 @@ room_id,url,role,enabled,notes
 room-001,https://live.douyin.com/example-first,primary,true,replace with a live room URL
 room-002,https://live.douyin.com/example-second,secondary,true,replace with a live room URL
 ```
+
+## 异常页处理
+
+如果第一次采集截图显示“服务器开小差了”，先按 URL 或直播间状态异常处理，不继续向 `180s/120s/60s` 降频。
+
+1. 按 `Ctrl+C` 停止当前运行。
+2. 手动打开该 URL，确认直播间仍在直播且不是平台异常页。
+3. 如果该直播已结束或重复出现异常页，在 `risk-probe-rooms.csv` 中替换 URL，或把该行 `enabled` 改为 `false`。
+4. 至少保留 2 个正在直播的 `enabled=true` URL 后，重新执行推荐命令。
+
+系统会把这类结果记录为 `stop_reason=abnormal_page`，并在失败记录里保留现场截图路径。
 
 ## 进入下一阶段条件
 

@@ -17,9 +17,10 @@ from douyin_capture.risk_matrix import (
 
 
 class FakeBrowserWorker:
-    def __init__(self, *, fail_on_call: int | None = None) -> None:
+    def __init__(self, *, fail_on_call: int | None = None, page_text_excerpt: str = "") -> None:
         self.calls: list[tuple[str, str]] = []
         self.fail_on_call = fail_on_call
+        self.page_text_excerpt = page_text_excerpt
 
     def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
         self.calls.append((account_id, url))
@@ -27,7 +28,12 @@ class FakeBrowserWorker:
             raise RuntimeError("simulated capture failure")
         screenshot_path.parent.mkdir(parents=True, exist_ok=True)
         screenshot_path.write_bytes(b"png")
-        return BrowserCaptureResult(final_url=url, page_title="Fake Live Room", screenshot_path=str(screenshot_path))
+        return BrowserCaptureResult(
+            final_url=url,
+            page_title="Fake Live Room",
+            screenshot_path=str(screenshot_path),
+            page_text_excerpt=self.page_text_excerpt,
+        )
 
 
 class RiskMatrixRoomTests(unittest.TestCase):
@@ -140,6 +146,28 @@ class RiskMatrixRunnerTests(unittest.TestCase):
         self.assertFalse(result.ready_for_batch)
         self.assertEqual(result.recommended_interval_seconds, 600)
         self.assertEqual(len(worker.calls), 3)
+
+    def test_run_risk_probe_matrix_stops_on_abnormal_page_content(self) -> None:
+        output_dir = self._workspace_tmp("risk-matrix-abnormal-page")
+
+        result = run_risk_probe_matrix(
+            rooms=load_matrix_rooms_csv(self._write_default_rooms_csv()),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=FakeBrowserWorker(page_text_excerpt="服务器开小差了，请稍后重试"),
+            intervals_seconds=[300, 180],
+            rounds_per_room_per_interval=1,
+            sleep_fn=lambda seconds: None,
+        )
+
+        self.assertEqual([interval.interval_seconds for interval in result.intervals], [300])
+        self.assertEqual(result.success_count, 0)
+        self.assertEqual(result.failure_count, 1)
+        self.assertEqual(result.stop_reason, "abnormal_page")
+        self.assertEqual(result.failures[0].error_code, "InvalidCaptureContentError")
+        self.assertIn("服务器开小差了", result.failures[0].error_message)
+        self.assertTrue(Path(result.failures[0].screenshot_path).is_file())
+        self.assertFalse(result.ready_for_batch)
 
     def test_run_risk_probe_matrix_rejects_excessive_rounds(self) -> None:
         with self.assertRaisesRegex(ValueError, "between 1 and 20"):
