@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Protocol
+from uuid import uuid4
+
+from douyin_capture.browser_worker import BrowserCaptureResult
+from douyin_capture.models import CaptureMetadata, CaptureStatus
+from douyin_capture.storage.local import LocalCaptureStorage
+from douyin_capture.time_utils import now_shanghai
+
+
+class BrowserWorker(Protocol):
+    def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
+        pass
+
+
+@dataclass(frozen=True, slots=True)
+class SingleCaptureResult:
+    record_id: str
+    room_id: str
+    account_id: str
+    status: str
+    local_path: str
+    metadata_path: str
+    screenshot_sha256: str
+    screenshot_bytes: int
+    captured_at: str
+
+    def to_dict(self) -> dict[str, str | int]:
+        return {
+            "record_id": self.record_id,
+            "room_id": self.room_id,
+            "account_id": self.account_id,
+            "status": self.status,
+            "local_path": self.local_path,
+            "metadata_path": self.metadata_path,
+            "screenshot_sha256": self.screenshot_sha256,
+            "screenshot_bytes": self.screenshot_bytes,
+            "captured_at": self.captured_at,
+        }
+
+
+def capture_single_url(
+    *,
+    room_id: str,
+    url: str,
+    account_id: str,
+    output_dir: Path,
+    browser_worker: BrowserWorker,
+    now_fn: Callable[[], datetime] = now_shanghai,
+    record_id_factory: Callable[[], str] | None = None,
+    viewport: tuple[int, int] = (1280, 720),
+) -> SingleCaptureResult:
+    captured_at = now_fn()
+    if captured_at.tzinfo is None:
+        raise ValueError("captured_at must be timezone-aware")
+
+    record_id = record_id_factory() if record_id_factory is not None else str(uuid4())
+    output_dir = Path(output_dir)
+    temp_screenshot_path = output_dir / "_tmp" / f"{record_id}.png"
+
+    browser_result = browser_worker.capture_url(
+        account_id=account_id,
+        url=url,
+        screenshot_path=temp_screenshot_path,
+    )
+    screenshot_bytes = Path(browser_result.screenshot_path).read_bytes()
+    metadata = CaptureMetadata(
+        record_id=record_id,
+        job_id=None,
+        room_id=room_id,
+        account_id=account_id,
+        captured_at=captured_at,
+        status=CaptureStatus.SUCCESS,
+        source_url=url,
+        final_url=browser_result.final_url,
+        page_title=browser_result.page_title,
+        viewport_width=viewport[0],
+        viewport_height=viewport[1],
+    )
+    saved = LocalCaptureStorage(output_dir).save(metadata, screenshot_bytes)
+
+    if temp_screenshot_path.exists() and str(temp_screenshot_path) != saved.local_path:
+        temp_screenshot_path.unlink()
+
+    return SingleCaptureResult(
+        record_id=record_id,
+        room_id=room_id,
+        account_id=account_id,
+        status=CaptureStatus.SUCCESS.value,
+        local_path=saved.local_path,
+        metadata_path=saved.metadata_path,
+        screenshot_sha256=saved.screenshot_sha256,
+        screenshot_bytes=saved.screenshot_bytes,
+        captured_at=captured_at.isoformat(),
+    )

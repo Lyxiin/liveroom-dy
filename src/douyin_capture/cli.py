@@ -2,9 +2,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from douyin_capture.alerting import build_feishu_text_payload
+from douyin_capture.browser_worker import (
+    BrowserLaunchError,
+    DryRunBrowserWorker,
+    PatchrightBrowserWorker,
+    PatchrightUnavailableError,
+)
+from douyin_capture.capture import capture_single_url
 from douyin_capture.config import AppConfig
 from douyin_capture.room_list import load_rooms_csv
 
@@ -19,6 +27,15 @@ def build_parser() -> argparse.ArgumentParser:
     feishu_payload = subparsers.add_parser("feishu-test-payload", help="Preview a Feishu text payload")
     feishu_payload.add_argument("--title", required=True)
     feishu_payload.add_argument("--line", action="append", default=[])
+
+    capture_url = subparsers.add_parser("capture-url", help="Capture one live-room URL locally")
+    capture_url.add_argument("--url", required=True)
+    capture_url.add_argument("--room-id", required=True)
+    capture_url.add_argument("--account-id", required=True)
+    capture_url.add_argument("--output-dir", type=Path)
+    capture_url.add_argument("--profile-root", type=Path)
+    capture_url.add_argument("--dry-run", action="store_true", help="Write a sample PNG without opening a browser")
+    capture_url.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
 
     return parser
 
@@ -40,6 +57,34 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "feishu-test-payload":
         payload = build_feishu_text_payload(args.title, args.line)
         print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.command == "capture-url":
+        config = AppConfig.from_env()
+        output_dir = args.output_dir or config.capture_output_dir
+        profile_root = args.profile_root or config.browser_profile_root
+        browser_worker = (
+            DryRunBrowserWorker()
+            if args.dry_run
+            else PatchrightBrowserWorker(
+                profile_root,
+                viewport=config.viewport,
+                headless=args.headless,
+            )
+        )
+        try:
+            result = capture_single_url(
+                room_id=args.room_id,
+                url=args.url,
+                account_id=args.account_id,
+                output_dir=output_dir,
+                browser_worker=browser_worker,
+                viewport=config.viewport,
+            )
+        except (BrowserLaunchError, PatchrightUnavailableError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0
 
     parser.error(f"unknown command: {args.command}")
