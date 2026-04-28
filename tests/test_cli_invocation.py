@@ -126,6 +126,51 @@ class CliInvocationTests(unittest.TestCase):
         self.assertEqual([record["room_id"] for record in payload["records"]], ["room-a", "room-c"])
         self.assertTrue(Path(payload["records"][0]["local_path"]).is_file())
 
+    def test_risk_probe_dry_run_generates_report_from_repo_root(self) -> None:
+        output_dir = self._workspace_tmp("cli-risk-probe-output")
+        report_path = self._workspace_tmp("cli-risk-probe-report") / "risk-report.md"
+        env = os.environ.copy()
+        env.pop("PYTHONPATH", None)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "douyin_capture.cli",
+                "risk-probe",
+                "--dry-run",
+                "--url",
+                "https://live.douyin.com/room-1",
+                "--room-id",
+                "room-1",
+                "--account-id",
+                "account-1",
+                "--output-dir",
+                str(output_dir),
+                "--rounds",
+                "1",
+                "--interval-seconds",
+                "600",
+                "--report-path",
+                str(report_path),
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["phase"], "risk_probe")
+        self.assertEqual(payload["success_count"], 1)
+        self.assertEqual(payload["failure_count"], 0)
+        self.assertEqual(payload["report_path"], str(report_path))
+        self.assertIn("risk-probe round 1/1 started room_id=room-1", result.stderr)
+        self.assertIn("risk-probe round 1/1 success room_id=room-1", result.stderr)
+        self.assertTrue(report_path.is_file())
+
     def test_capture_url_reports_browser_launch_error_without_traceback(self) -> None:
         class FailingWorker:
             def __init__(self, *args, **kwargs) -> None:

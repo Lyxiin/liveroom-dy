@@ -14,6 +14,7 @@ from douyin_capture.browser_worker import (
 )
 from douyin_capture.capture import capture_rooms, capture_single_url
 from douyin_capture.config import AppConfig
+from douyin_capture.risk_probe import run_risk_probe
 from douyin_capture.room_list import load_rooms_csv
 
 
@@ -53,6 +54,24 @@ def build_parser() -> argparse.ArgumentParser:
     capture_csv.add_argument("--wait-seconds", type=float, default=0, help="Wait after page load before each screenshot")
     capture_csv.add_argument("--limit", type=int, help="Capture only the first N enabled rooms")
     capture_csv.add_argument(
+        "--browser-channel",
+        choices=["chrome", "msedge"],
+        help="Use an installed browser channel instead of bundled Chromium",
+    )
+
+    risk_probe = subparsers.add_parser("risk-probe", help="Run low-frequency single-room risk probing")
+    risk_probe.add_argument("--url", required=True)
+    risk_probe.add_argument("--room-id", required=True)
+    risk_probe.add_argument("--account-id", required=True)
+    risk_probe.add_argument("--output-dir", type=Path)
+    risk_probe.add_argument("--profile-root", type=Path)
+    risk_probe.add_argument("--rounds", type=int, default=3)
+    risk_probe.add_argument("--interval-seconds", type=int, default=600)
+    risk_probe.add_argument("--wait-seconds", type=float, default=0)
+    risk_probe.add_argument("--report-path", type=Path, default=Path("docs/risk-control/douyin-risk-control-probe-report.md"))
+    risk_probe.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
+    risk_probe.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
+    risk_probe.add_argument(
         "--browser-channel",
         choices=["chrome", "msedge"],
         help="Use an installed browser channel instead of bundled Chromium",
@@ -172,6 +191,40 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if result.failure_count == 0 else 1
 
+    if args.command == "risk-probe":
+        config = AppConfig.from_env()
+        output_dir = args.output_dir or config.capture_output_dir
+        profile_root = args.profile_root or config.browser_profile_root
+        browser_worker = (
+            DryRunBrowserWorker()
+            if args.dry_run
+            else PatchrightBrowserWorker(
+                profile_root,
+                viewport=config.viewport,
+                wait_after_load_seconds=args.wait_seconds,
+                headless=args.headless,
+                browser_channel=args.browser_channel,
+            )
+        )
+        try:
+            result = run_risk_probe(
+                room_id=args.room_id,
+                url=args.url,
+                account_id=args.account_id,
+                output_dir=output_dir,
+                browser_worker=browser_worker,
+                rounds=args.rounds,
+                interval_seconds=args.interval_seconds,
+                report_path=args.report_path,
+                viewport=config.viewport,
+                progress_fn=_print_progress,
+            )
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.failure_count == 0 else 1
+
     if args.command == "login-profile":
         config = AppConfig.from_env()
         profile_root = args.profile_root or config.browser_profile_root
@@ -197,6 +250,10 @@ def main(argv: list[str] | None = None) -> int:
 
     parser.error(f"unknown command: {args.command}")
     return 2
+
+
+def _print_progress(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

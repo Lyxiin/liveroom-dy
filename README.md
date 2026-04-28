@@ -29,9 +29,13 @@ python -m douyin_capture.cli capture-url --dry-run --url "https://live.douyin.co
 python -m douyin_capture.cli login-profile --account-id account-1 --profile-root .\data\profiles --url "https://www.douyin.com/"
 python -m douyin_capture.cli login-profile --account-id account-1 --profile-root .\data\profiles --url "https://www.douyin.com/" --browser-channel msedge --login-timeout-seconds 300 --debug-dir .\data\debug
 python -m douyin_capture.cli capture-url --url "https://live.douyin.com/room-1" --room-id room-1 --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output --wait-seconds 10
+.\scripts\risk-probe-single.cmd "https://live.douyin.com/room-1" room-1 account-1 3 600 10
+python -m douyin_capture.cli risk-probe --url "https://live.douyin.com/room-1" --room-id room-1 --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output --rounds 3 --interval-seconds 600 --wait-seconds 10 --browser-channel msedge --report-path .\docs\risk-control\douyin-risk-control-probe-report.md
 python -m douyin_capture.cli capture-csv --rooms-csv .\rooms.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output --wait-seconds 10 --browser-channel msedge
 python -m douyin_capture.cli capture-csv --dry-run --rooms-csv .\rooms.example.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output
 ```
+
+风控摸底阶段优先执行 `.\scripts\risk-probe-single.cmd`，详细步骤见 `docs/risk-control/low-frequency-single-room-probe.md`。如果 PowerShell 出现 `>>`，先按 `Ctrl+C` 退出续行状态，再重新粘贴单行命令。
 
 ## 约束
 
