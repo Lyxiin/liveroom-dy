@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "douyin-live-capture"
+version = "0.1.0"
+description = "V1 scaffold for scheduled Douyin live-room screenshot capture."
+requires-python = ">=3.11"
+dependencies = [
+  "patchright>=1.49.0",
+  "oss2>=2.18.0",
+  "psycopg[binary]>=3.2.0",
+  "APScheduler>=3.10.4",
+]
+
+[project.scripts]
+douyin-capture = "douyin_capture.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

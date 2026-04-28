@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data
+data/
+.test-runtime/
+tmp*/
+write_probe.txt
+*.log
+
+# Browser/account state
+profiles/
+user_data/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

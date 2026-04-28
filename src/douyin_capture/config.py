@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+
+@dataclass(frozen=True, slots=True)
+class AppConfig:
+    database_url: str | None
+    oss_endpoint: str | None
+    oss_bucket: str | None
+    oss_access_key_id: str | None
+    oss_access_key_secret: str | None
+    feishu_webhook_url: str | None
+    capture_output_dir: Path
+    browser_profile_root: Path
+    timezone: str
+    min_interval_seconds: int
+    default_interval_seconds: int
+    viewport_width: int
+    viewport_height: int
+
+    @property
+    def viewport(self) -> tuple[int, int]:
+        return (self.viewport_width, self.viewport_height)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "AppConfig":
+        source = os.environ if env is None else env
+
+        def get_int(name: str, default: int) -> int:
+            value = source.get(name)
+            if value is None or value == "":
+                return default
+            return int(value)
+
+        return cls(
+            database_url=source.get("DATABASE_URL"),
+            oss_endpoint=source.get("OSS_ENDPOINT"),
+            oss_bucket=source.get("OSS_BUCKET"),
+            oss_access_key_id=source.get("OSS_ACCESS_KEY_ID"),
+            oss_access_key_secret=source.get("OSS_ACCESS_KEY_SECRET"),
+            feishu_webhook_url=source.get("FEISHU_WEBHOOK_URL"),
+            capture_output_dir=Path(source.get("CAPTURE_OUTPUT_DIR", "data/output")),
+            browser_profile_root=Path(source.get("BROWSER_PROFILE_ROOT", "data/profiles")),
+            timezone=source.get("TZ", "Asia/Shanghai"),
+            min_interval_seconds=get_int("MIN_INTERVAL_SECONDS", 600),
+            default_interval_seconds=get_int("DEFAULT_INTERVAL_SECONDS", 1800),
+            viewport_width=get_int("VIEWPORT_WIDTH", 1280),
+            viewport_height=get_int("VIEWPORT_HEIGHT", 720),
+        )
