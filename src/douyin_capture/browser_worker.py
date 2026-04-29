@@ -141,7 +141,7 @@ class PatchrightBrowserWorker:
         *,
         viewport: tuple[int, int] = (1280, 720),
         timeout_ms: int = 30_000,
-        wait_after_load_seconds: float = 0,
+        wait_after_load_seconds: float | Callable[[], float] = 0,
         headless: bool = False,
         browser_channel: str | None = None,
     ) -> None:
@@ -173,8 +173,9 @@ class PatchrightBrowserWorker:
                 page = context.new_page()
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
-                    if self.wait_after_load_seconds > 0:
-                        page.wait_for_timeout(self.wait_after_load_seconds * 1000)
+                    wait_after_load_seconds = _resolve_wait_after_load_seconds(self.wait_after_load_seconds)
+                    if wait_after_load_seconds > 0:
+                        page.wait_for_timeout(wait_after_load_seconds * 1000)
                     page_text_excerpt = _read_page_text_excerpt(page)
                     page.screenshot(path=str(screenshot_path), full_page=False)
                     return BrowserCaptureResult(
@@ -285,3 +286,8 @@ def _read_page_text_excerpt(page, *, max_chars: int = 2000) -> str:
     except Exception:
         return ""
     return text[:max_chars]
+
+
+def _resolve_wait_after_load_seconds(value: float | Callable[[], float]) -> float:
+    resolved = value() if callable(value) else value
+    return max(0.0, float(resolved))

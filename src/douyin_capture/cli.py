@@ -28,9 +28,12 @@ from douyin_capture.single_room import (
     DEFAULT_SINGLE_ROOM_PROFILE_ROOT,
     DEFAULT_SINGLE_ROOM_REPORT_PATH,
     SINGLE_ROOM_BROWSER_CHANNEL,
-    SINGLE_ROOM_INTERVAL_SECONDS,
-    SINGLE_ROOM_ROUNDS,
-    SINGLE_ROOM_WAIT_SECONDS,
+    SINGLE_ROOM_INTERVALS_SECONDS,
+    SINGLE_ROOM_ROUNDS_PER_INTERVAL,
+    SINGLE_ROOM_WAIT_MAX_SECONDS,
+    SINGLE_ROOM_WAIT_MIN_SECONDS,
+    random_page_wait_seconds,
+    run_single_room_interval_ramp,
 )
 
 
@@ -95,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     single_room = subparsers.add_parser(
         "single-room",
-        help="Run the single-room 600-second, 3-round capture skeleton",
+        help="Run the single-room 600/500/400/300-second interval ramp",
     )
     single_room.add_argument("--url", required=True)
     single_room.add_argument("--account-id", required=True)
@@ -103,7 +106,8 @@ def build_parser() -> argparse.ArgumentParser:
     single_room.add_argument("--output-dir", type=Path, default=DEFAULT_SINGLE_ROOM_OUTPUT_DIR)
     single_room.add_argument("--profile-root", type=Path, default=DEFAULT_SINGLE_ROOM_PROFILE_ROOT)
     single_room.add_argument("--report-path", type=Path, default=DEFAULT_SINGLE_ROOM_REPORT_PATH)
-    single_room.add_argument("--wait-seconds", type=float, default=SINGLE_ROOM_WAIT_SECONDS)
+    single_room.add_argument("--wait-min-seconds", type=int, default=SINGLE_ROOM_WAIT_MIN_SECONDS)
+    single_room.add_argument("--wait-max-seconds", type=int, default=SINGLE_ROOM_WAIT_MAX_SECONDS)
     single_room.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
     single_room.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
     single_room.add_argument(
@@ -294,24 +298,32 @@ def main(argv: list[str] | None = None) -> int:
             else PatchrightBrowserWorker(
                 args.profile_root,
                 viewport=config.viewport,
-                wait_after_load_seconds=args.wait_seconds,
+                wait_after_load_seconds=lambda: random_page_wait_seconds(
+                    minimum=args.wait_min_seconds,
+                    maximum=args.wait_max_seconds,
+                ),
                 headless=args.headless,
                 browser_channel=args.browser_channel,
             )
         )
-        result = run_risk_probe(
-            room_id=args.room_id,
-            url=args.url,
-            account_id=args.account_id,
-            output_dir=args.output_dir,
-            browser_worker=browser_worker,
-            rounds=SINGLE_ROOM_ROUNDS,
-            interval_seconds=SINGLE_ROOM_INTERVAL_SECONDS,
-            report_path=args.report_path,
-            viewport=config.viewport,
-            sleep_fn=(lambda seconds: None) if args.dry_run else time.sleep,
-            progress_fn=_print_progress,
-        )
+        try:
+            result = run_single_room_interval_ramp(
+                room_id=args.room_id,
+                url=args.url,
+                account_id=args.account_id,
+                output_dir=args.output_dir,
+                browser_worker=browser_worker,
+                intervals_seconds=SINGLE_ROOM_INTERVALS_SECONDS,
+                rounds_per_interval=SINGLE_ROOM_ROUNDS_PER_INTERVAL,
+                wait_seconds_range=(args.wait_min_seconds, args.wait_max_seconds),
+                report_path=args.report_path,
+                viewport=config.viewport,
+                sleep_fn=(lambda seconds: None) if args.dry_run else time.sleep,
+                progress_fn=_print_progress,
+            )
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if result.failure_count == 0 else 1
 

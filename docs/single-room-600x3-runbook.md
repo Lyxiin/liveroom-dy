@@ -1,4 +1,4 @@
-# 单直播间 600s x 3 采集骨架
+# 单直播间递进采集骨架
 
 ## 目录结构
 
@@ -45,16 +45,16 @@ cd D:\initdemo
 
 该命令固定执行：
 
-- 采集轮数：`3`
-- 轮次间隔：`600` 秒
-- 截图前页面等待：`10` 秒
+- 轮次间隔递进：`600s -> 500s -> 400s -> 300s`
+- 每个间隔采集轮数：`3`
+- 截图前页面等待：随机 `8~10` 秒
 - 浏览器通道：`msedge`
 - 输出目录：`.\data\single-room\output`
 - 报告路径：`.\data\single-room\reports\single-room-report.md`
 
 ## 调试方式
 
-干跑不会打开浏览器，也不会等待 600 秒，适合先确认项目骨架和路径：
+干跑不会打开浏览器，也不会等待阶段间隔，适合先确认项目骨架和路径：
 
 ```powershell
 $env:DOUYIN_CAPTURE_DRY_RUN = "1"
@@ -74,6 +74,13 @@ Remove-Item Env:\DOUYIN_CAPTURE_DRY_RUN
 Remove-Item Env:\SINGLE_ROOM_OUTPUT_DIR
 Remove-Item Env:\SINGLE_ROOM_PROFILE_ROOT
 Remove-Item Env:\SINGLE_ROOM_REPORT_PATH
+```
+
+如需调试页面等待范围，可以临时设置：
+
+```powershell
+$env:SINGLE_ROOM_WAIT_MIN_SECONDS = "8"
+$env:SINGLE_ROOM_WAIT_MAX_SECONDS = "10"
 ```
 
 ## 异常处理

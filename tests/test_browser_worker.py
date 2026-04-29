@@ -4,7 +4,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from douyin_capture.browser_worker import has_douyin_login_cookie, prepare_douyin_login
+from douyin_capture.browser_worker import (
+    _resolve_wait_after_load_seconds,
+    has_douyin_login_cookie,
+    prepare_douyin_login,
+)
 
 
 class FakeLocator:
@@ -63,6 +67,12 @@ class BrowserWorkerTests(unittest.TestCase):
         ]
 
         self.assertFalse(has_douyin_login_cookie(cookies))
+
+    def test_resolve_wait_after_load_seconds_accepts_callable(self) -> None:
+        self.assertEqual(_resolve_wait_after_load_seconds(lambda: 8.5), 8.5)
+
+    def test_resolve_wait_after_load_seconds_clamps_negative_values(self) -> None:
+        self.assertEqual(_resolve_wait_after_load_seconds(lambda: -1), 0)
 
 
 if __name__ == "__main__":

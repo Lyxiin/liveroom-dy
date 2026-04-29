@@ -171,7 +171,7 @@ class CliInvocationTests(unittest.TestCase):
         self.assertIn("risk-probe round 1/1 success room_id=room-1", result.stderr)
         self.assertTrue(report_path.is_file())
 
-    def test_single_room_dry_run_uses_fixed_600x3_skeleton_from_repo_root(self) -> None:
+    def test_single_room_dry_run_uses_interval_ramp_skeleton_from_repo_root(self) -> None:
         output_dir = self._workspace_tmp("cli-single-room-output")
         report_path = self._workspace_tmp("cli-single-room-report") / "single-room-report.md"
         env = os.environ.copy()
@@ -204,14 +204,63 @@ class CliInvocationTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
-        self.assertEqual(payload["phase"], "risk_probe")
-        self.assertEqual(payload["rounds"], 3)
-        self.assertEqual(payload["interval_seconds"], 600)
-        self.assertEqual(payload["success_count"], 3)
+        self.assertEqual(payload["phase"], "single_room_interval_ramp")
+        self.assertEqual(payload["rounds_per_interval"], 3)
+        self.assertEqual([interval["interval_seconds"] for interval in payload["intervals"]], [600, 500, 400, 300])
+        self.assertEqual(payload["success_count"], 12)
         self.assertEqual(payload["failure_count"], 0)
+        self.assertEqual(payload["wait_seconds_range"], [8, 10])
         self.assertEqual(payload["report_path"], str(report_path))
-        self.assertIn("risk-probe waiting 600 seconds before round 2/3", result.stderr)
+        self.assertIn("single-room interval 500s started", result.stderr)
+        self.assertIn("risk-probe waiting 300 seconds before round 2/3", result.stderr)
         self.assertTrue(report_path.is_file())
+
+    def test_single_room_real_worker_receives_random_wait_factory(self) -> None:
+        output_dir = self._workspace_tmp("single-room-random-wait-output")
+        wait_values: list[float] = []
+
+        class FakeWorker:
+            def __init__(
+                self,
+                profile_root: Path,
+                *,
+                viewport: tuple[int, int],
+                wait_after_load_seconds,
+                headless: bool = False,
+                browser_channel: str | None = None,
+            ) -> None:
+                self.wait_after_load_seconds = wait_after_load_seconds
+
+            def capture_url(self, *, account_id: str, url: str, screenshot_path: Path):
+                wait_values.append(self.wait_after_load_seconds())
+                screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                screenshot_path.write_bytes(b"png")
+                from douyin_capture.browser_worker import BrowserCaptureResult
+
+                return BrowserCaptureResult(final_url=url, page_title="Fake Live", screenshot_path=str(screenshot_path))
+
+        with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
+            with patch("douyin_capture.single_room.random.uniform", return_value=8.75):
+                with patch("douyin_capture.cli.time.sleep", lambda seconds: None):
+                    with patch("sys.stdout"):
+                        exit_code = main(
+                            [
+                                "single-room",
+                                "--url",
+                                "https://live.douyin.com/room-1",
+                                "--room-id",
+                                "room-1",
+                                "--account-id",
+                                "account-1",
+                                "--output-dir",
+                                str(output_dir),
+                                "--report-path",
+                                str(output_dir / "report.md"),
+                            ]
+                        )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(wait_values, [8.75] * 12)
 
     @unittest.skipUnless(os.name == "nt", "cmd wrapper is Windows-only")
     def test_run_single_room_cmd_uses_defaults_and_env_paths(self) -> None:
@@ -243,9 +292,9 @@ class CliInvocationTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
-        self.assertEqual(payload["rounds"], 3)
-        self.assertEqual(payload["interval_seconds"], 600)
-        self.assertEqual(payload["success_count"], 3)
+        self.assertEqual(payload["rounds_per_interval"], 3)
+        self.assertEqual([interval["interval_seconds"] for interval in payload["intervals"]], [600, 500, 400, 300])
+        self.assertEqual(payload["success_count"], 12)
         self.assertEqual(payload["report_path"], str(report_path))
         self.assertTrue(report_path.is_file())
 

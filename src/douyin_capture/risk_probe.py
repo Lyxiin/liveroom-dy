@@ -62,13 +62,14 @@ def run_risk_probe(
     record_id_factory: Callable[[], str] | None = None,
     viewport: tuple[int, int] = (1280, 720),
     progress_fn: Callable[[str], None] | None = None,
+    min_interval_seconds: int = MIN_RISK_PROBE_INTERVAL_SECONDS,
 ) -> RiskProbeResult:
     if rounds < 1:
         raise ValueError("rounds must be at least 1")
-    if interval_seconds < MIN_RISK_PROBE_INTERVAL_SECONDS:
-        raise ValueError(
-            f"risk probe interval must be at least {MIN_RISK_PROBE_INTERVAL_SECONDS} seconds"
-        )
+    if min_interval_seconds < 1:
+        raise ValueError("min_interval_seconds must be at least 1")
+    if interval_seconds < min_interval_seconds:
+        raise ValueError(f"risk probe interval must be at least {min_interval_seconds} seconds")
 
     records: list[SingleCaptureResult] = []
     failures: list[BatchCaptureFailure] = []
