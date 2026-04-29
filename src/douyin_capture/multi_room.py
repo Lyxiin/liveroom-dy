@@ -13,6 +13,8 @@ from douyin_capture.time_utils import now_shanghai
 
 DEFAULT_MULTI_ROOM_INTERVAL_SECONDS = 50
 DEFAULT_MULTI_ROOM_RELOAD_SECONDS = 5
+DEFAULT_MULTI_ROOM_WAIT_MIN_SECONDS = 8
+DEFAULT_MULTI_ROOM_WAIT_MAX_SECONDS = 10
 DEFAULT_MULTI_ROOM_OUTPUT_DIR = Path("data/single-room/output")
 DEFAULT_MULTI_ROOM_REPORT_DIR = Path("data/single-room/reports")
 
@@ -23,6 +25,8 @@ class MultiRoomCaptureRoom:
     url: str
     enabled: bool = True
     interval_seconds: int = DEFAULT_MULTI_ROOM_INTERVAL_SECONDS
+    wait_min_seconds: int = DEFAULT_MULTI_ROOM_WAIT_MIN_SECONDS
+    wait_max_seconds: int = DEFAULT_MULTI_ROOM_WAIT_MAX_SECONDS
     notes: str = ""
 
     def to_dict(self) -> dict[str, str | int | bool]:
@@ -31,6 +35,8 @@ class MultiRoomCaptureRoom:
             "url": self.url,
             "enabled": self.enabled,
             "interval_seconds": self.interval_seconds,
+            "wait_min_seconds": self.wait_min_seconds,
+            "wait_max_seconds": self.wait_max_seconds,
             "notes": self.notes,
         }
 
@@ -77,15 +83,19 @@ class MultiRoomSchedulerResult:
 class _RoomScheduleState:
     room: MultiRoomCaptureRoom
     next_due_at: datetime
+    last_finished_at: datetime | None = None
 
 
 def load_multi_room_csv(
     path: str | Path,
     *,
     default_interval_seconds: int = DEFAULT_MULTI_ROOM_INTERVAL_SECONDS,
+    default_wait_min_seconds: int = DEFAULT_MULTI_ROOM_WAIT_MIN_SECONDS,
+    default_wait_max_seconds: int = DEFAULT_MULTI_ROOM_WAIT_MAX_SECONDS,
 ) -> list[MultiRoomCaptureRoom]:
     if default_interval_seconds < 1:
         raise ValueError("default_interval_seconds must be at least 1")
+    _validate_wait_range(default_wait_min_seconds, default_wait_max_seconds)
 
     rooms: list[MultiRoomCaptureRoom] = []
     seen_room_ids: set[str] = set()
@@ -105,12 +115,25 @@ def load_multi_room_csv(
                 continue
 
             interval_seconds = _parse_interval_seconds(row.get("interval_seconds"), default_interval_seconds)
+            wait_min_seconds = _parse_wait_seconds(
+                row.get("wait_min_seconds"),
+                default_wait_min_seconds,
+                field_name="wait_min_seconds",
+            )
+            wait_max_seconds = _parse_wait_seconds(
+                row.get("wait_max_seconds"),
+                default_wait_max_seconds,
+                field_name="wait_max_seconds",
+            )
+            _validate_wait_range(wait_min_seconds, wait_max_seconds)
             rooms.append(
                 MultiRoomCaptureRoom(
                     room_id=room_id,
                     url=url,
                     enabled=enabled,
                     interval_seconds=interval_seconds,
+                    wait_min_seconds=wait_min_seconds,
+                    wait_max_seconds=wait_max_seconds,
                     notes=(row.get("notes") or "").strip(),
                 )
             )
@@ -124,6 +147,8 @@ def run_multi_room_scheduler(
     output_dir: Path,
     browser_worker: BrowserWorker,
     default_interval_seconds: int = DEFAULT_MULTI_ROOM_INTERVAL_SECONDS,
+    default_wait_min_seconds: int = DEFAULT_MULTI_ROOM_WAIT_MIN_SECONDS,
+    default_wait_max_seconds: int = DEFAULT_MULTI_ROOM_WAIT_MAX_SECONDS,
     reload_seconds: int = DEFAULT_MULTI_ROOM_RELOAD_SECONDS,
     max_captures: int | None = None,
     report_path: Path | None = None,
@@ -133,16 +158,18 @@ def run_multi_room_scheduler(
     record_id_factory: Callable[[], str] | None = None,
     viewport: tuple[int, int] = (1280, 720),
     progress_fn: Callable[[str], None] | None = None,
+    before_capture_fn: Callable[[MultiRoomCaptureRoom], None] | None = None,
 ) -> MultiRoomSchedulerResult:
     if default_interval_seconds < 1:
         raise ValueError("default_interval_seconds must be at least 1")
+    _validate_wait_range(default_wait_min_seconds, default_wait_max_seconds)
     if reload_seconds < 1:
         raise ValueError("reload_seconds must be at least 1")
     if max_captures is not None and max_captures < 1:
         raise ValueError("max_captures must be at least 1")
 
     rooms_csv = Path(rooms_csv)
-    loader = load_rooms_fn or load_multi_room_csv
+    loader = load_rooms_fn
     started_at = now_fn()
     _require_timezone(started_at, "started_at")
 
@@ -158,7 +185,16 @@ def run_multi_room_scheduler(
         _require_timezone(now, "now")
 
         if next_reload_at is None or now >= next_reload_at:
-            rooms = loader(rooms_csv, default_interval_seconds=default_interval_seconds)
+            rooms = (
+                loader(rooms_csv, default_interval_seconds=default_interval_seconds)
+                if loader is not None
+                else load_multi_room_csv(
+                    rooms_csv,
+                    default_interval_seconds=default_interval_seconds,
+                    default_wait_min_seconds=default_wait_min_seconds,
+                    default_wait_max_seconds=default_wait_max_seconds,
+                )
+            )
             _apply_room_config(states, rooms, now, progress_fn)
             config_reload_count += 1
             next_reload_at = now + timedelta(seconds=reload_seconds)
@@ -179,6 +215,8 @@ def run_multi_room_scheduler(
                 _require_timezone(capture_started_at, "capture_started_at")
                 _emit_progress(progress_fn, f"multi-room room {room.room_id} capture started at {capture_started_at.isoformat()}")
                 try:
+                    if before_capture_fn is not None:
+                        before_capture_fn(room)
                     record = capture_single_url(
                         room_id=room.room_id,
                         url=room.url,
@@ -207,6 +245,7 @@ def run_multi_room_scheduler(
                 finished_at = now_fn()
                 _require_timezone(finished_at, "capture_finished_at")
                 if room.room_id in states:
+                    states[room.room_id].last_finished_at = finished_at
                     states[room.room_id].next_due_at = finished_at + timedelta(seconds=room.interval_seconds)
             continue
 
@@ -301,6 +340,8 @@ def _apply_room_config(
             states[room.room_id] = _RoomScheduleState(room=room, next_due_at=now)
             _emit_progress(progress_fn, f"multi-room config added room {room.room_id}")
         else:
+            if existing.last_finished_at is not None:
+                existing.next_due_at = existing.last_finished_at + timedelta(seconds=room.interval_seconds)
             existing.room = room
 
 
@@ -326,6 +367,23 @@ def _parse_interval_seconds(value: str | None, default: int) -> int:
     if interval_seconds < 1:
         raise ValueError("interval_seconds must be at least 1")
     return interval_seconds
+
+
+def _parse_wait_seconds(value: str | None, default: int, *, field_name: str) -> int:
+    if value is None or value.strip() == "":
+        wait_seconds = default
+    else:
+        wait_seconds = int(value.strip())
+    if wait_seconds < 0:
+        raise ValueError(f"{field_name} must be at least 0")
+    return wait_seconds
+
+
+def _validate_wait_range(minimum: int, maximum: int) -> None:
+    if minimum < 0 or maximum < 0:
+        raise ValueError("wait seconds must be at least 0")
+    if minimum > maximum:
+        raise ValueError("wait_min_seconds cannot be greater than wait_max_seconds")
 
 
 def _require_timezone(value: datetime, name: str) -> None:

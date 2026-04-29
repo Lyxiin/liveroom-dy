@@ -96,6 +96,16 @@ Start from `single-room-rooms.example.csv` and keep two enabled rows for the fir
 
 The old `.\scripts\run-single-room.cmd` path remains available. Multi-room reports are timestamped by default, and screenshot/metadata files keep timestamp+UUID names, so earlier run results are not overwritten.
 
+To change timing while the process is running, use the expanded CSV shape:
+
+```csv
+room_id,url,enabled,interval_seconds,wait_min_seconds,wait_max_seconds,notes
+room-001,https://live.douyin.com/first,true,50,8,10,first live room
+room-002,https://live.douyin.com/second,true,80,5,7,second live room
+```
+
+`interval_seconds` changes recalculate only that room's next due time from its last capture finish. `wait_min_seconds` / `wait_max_seconds` changes are used by that room's next screenshot. Existing CSV files without wait columns remain valid and use command defaults.
+
 ## 异常处理
 
 - 如果截图显示“服务器开小差了”、直播已结束或扫码登录页，本轮不会写成功 JSON。

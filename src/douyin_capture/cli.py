@@ -20,6 +20,7 @@ from douyin_capture.multi_room import (
     DEFAULT_MULTI_ROOM_OUTPUT_DIR,
     DEFAULT_MULTI_ROOM_RELOAD_SECONDS,
     DEFAULT_MULTI_ROOM_REPORT_DIR,
+    MultiRoomCaptureRoom,
     run_multi_room_scheduler,
 )
 from douyin_capture.risk_matrix import (
@@ -360,16 +361,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "multi-room":
         config = AppConfig.from_env()
+        wait_controller = _MultiRoomWaitController(
+            minimum=args.wait_min_seconds,
+            maximum=args.wait_max_seconds,
+        )
         browser_worker = (
             DryRunBrowserWorker()
             if args.dry_run
             else PatchrightBrowserWorker(
                 args.profile_root,
                 viewport=config.viewport,
-                wait_after_load_seconds=lambda: random_page_wait_seconds(
-                    minimum=args.wait_min_seconds,
-                    maximum=args.wait_max_seconds,
-                ),
+                wait_after_load_seconds=wait_controller.random_wait_seconds,
                 headless=args.headless,
                 browser_channel=args.browser_channel,
             )
@@ -382,12 +384,15 @@ def main(argv: list[str] | None = None) -> int:
                 output_dir=args.output_dir,
                 browser_worker=browser_worker,
                 default_interval_seconds=args.default_interval_seconds,
+                default_wait_min_seconds=args.wait_min_seconds,
+                default_wait_max_seconds=args.wait_max_seconds,
                 reload_seconds=args.reload_seconds,
                 max_captures=args.max_captures,
                 report_path=report_path,
                 viewport=config.viewport,
                 sleep_fn=time.sleep,
                 progress_fn=_print_progress,
+                before_capture_fn=wait_controller.use_room,
             )
         except (BrowserLaunchError, PatchrightUnavailableError) as exc:
             print(str(exc), file=sys.stderr)
@@ -472,6 +477,19 @@ def _parse_intervals(value: str) -> list[int]:
     if not intervals or any(interval <= 0 for interval in intervals):
         raise ValueError("intervals must be comma-separated positive integers")
     return intervals
+
+
+class _MultiRoomWaitController:
+    def __init__(self, *, minimum: int, maximum: int) -> None:
+        self.minimum = minimum
+        self.maximum = maximum
+
+    def use_room(self, room: MultiRoomCaptureRoom) -> None:
+        self.minimum = room.wait_min_seconds
+        self.maximum = room.wait_max_seconds
+
+    def random_wait_seconds(self) -> float:
+        return random_page_wait_seconds(minimum=self.minimum, maximum=self.maximum)
 
 
 def _default_multi_room_report_path() -> Path:

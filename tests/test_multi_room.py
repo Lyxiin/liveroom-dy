@@ -45,10 +45,10 @@ class MultiRoomCsvTests(unittest.TestCase):
         csv_path.write_text(
             "\n".join(
                 [
-                    "room_id,url,enabled,interval_seconds,notes",
-                    "room-a,https://live.douyin.com/a,true,,first",
-                    "room-b,https://live.douyin.com/b,false,50,disabled",
-                    "room-c,https://live.douyin.com/c,true,60,third",
+                    "room_id,url,enabled,interval_seconds,wait_min_seconds,wait_max_seconds,notes",
+                    "room-a,https://live.douyin.com/a,true,,,,first",
+                    "room-b,https://live.douyin.com/b,false,50,8,10,disabled",
+                    "room-c,https://live.douyin.com/c,true,60,2,4,third",
                 ]
             ),
             encoding="utf-8",
@@ -58,6 +58,7 @@ class MultiRoomCsvTests(unittest.TestCase):
 
         self.assertEqual([room.room_id for room in rooms], ["room-a", "room-c"])
         self.assertEqual([room.interval_seconds for room in rooms], [50, 60])
+        self.assertEqual([(room.wait_min_seconds, room.wait_max_seconds) for room in rooms], [(8, 10), (2, 4)])
         self.assertEqual(rooms[0].notes, "first")
 
     def test_load_multi_room_csv_rejects_missing_room_id_or_url(self) -> None:
@@ -118,6 +119,77 @@ class MultiRoomSchedulerTests(unittest.TestCase):
         self.assertIn("multi-room config added room room-c", progress)
         self.assertIn("multi-room config removed room room-b", progress)
         self.assertNotIn("multi-room room room-b capture started at 2026-04-29T11:20:50+08:00", progress)
+
+    def test_scheduler_recalculates_due_time_when_interval_changes(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-interval-change")
+        load_calls = 0
+
+        def load_rooms(_path: Path, *, default_interval_seconds: int) -> list[MultiRoomCaptureRoom]:
+            nonlocal load_calls
+            load_calls += 1
+            interval_seconds = 50 if load_calls == 1 else 10
+            return [
+                MultiRoomCaptureRoom(
+                    "room-a",
+                    "https://live.douyin.com/a",
+                    interval_seconds=interval_seconds,
+                )
+            ]
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=FakeBrowserWorker(),
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=2,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=load_rooms,
+        )
+
+        self.assertEqual([record.room_id for record in result.records], ["room-a", "room-a"])
+        self.assertEqual(clock.current, datetime(2026, 4, 29, 11, 20, 10, tzinfo=ZoneInfo("Asia/Shanghai")))
+        self.assertEqual(clock.sleeps, [5.0, 5.0])
+
+    def test_scheduler_uses_reloaded_wait_range_before_each_capture(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-wait-change")
+        load_calls = 0
+        wait_ranges: list[tuple[int, int]] = []
+
+        def load_rooms(_path: Path, *, default_interval_seconds: int) -> list[MultiRoomCaptureRoom]:
+            nonlocal load_calls
+            load_calls += 1
+            wait_min_seconds, wait_max_seconds = (8, 10) if load_calls == 1 else (2, 3)
+            return [
+                MultiRoomCaptureRoom(
+                    "room-a",
+                    "https://live.douyin.com/a",
+                    interval_seconds=10,
+                    wait_min_seconds=wait_min_seconds,
+                    wait_max_seconds=wait_max_seconds,
+                )
+            ]
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=FakeBrowserWorker(),
+            default_interval_seconds=10,
+            reload_seconds=5,
+            max_captures=2,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=load_rooms,
+            before_capture_fn=lambda room: wait_ranges.append((room.wait_min_seconds, room.wait_max_seconds)),
+        )
+
+        self.assertEqual([record.room_id for record in result.records], ["room-a", "room-a"])
+        self.assertEqual(wait_ranges, [(8, 10), (2, 3)])
 
     def test_scheduler_writes_timestamped_report_without_overwriting_previous_result(self) -> None:
         clock = ManualClock()

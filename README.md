@@ -44,6 +44,16 @@ After the 50s single-room test passes, use `.\scripts\run-multi-room.cmd .\singl
 
 Multi-room reports use timestamped filenames by default, and screenshots/JSON keep unique timestamp+UUID names, so previous run results are preserved. Edit `single-room-rooms.csv` while the process is running: add an `enabled=true` row to add a room, set `enabled=false` or remove a row to stop future captures for that room.
 
+To hot-reload timing, add the optional wait columns and edit values while the process is running:
+
+```csv
+room_id,url,enabled,interval_seconds,wait_min_seconds,wait_max_seconds,notes
+room-001,https://live.douyin.com/first,true,50,8,10,first live room
+room-002,https://live.douyin.com/second,true,80,5,7,second live room
+```
+
+Changing `interval_seconds` recalculates that room's next capture from its last capture finish time. Changing `wait_min_seconds` / `wait_max_seconds` takes effect on that room's next screenshot. CSV files without the wait columns still use the command defaults.
+
 ## 单直播间采集快速启动
 
 推荐先使用专用骨架入口，默认按 `50s` 间隔采集 `3` 轮；每次截图前页面等待随机 `8~10s`：

@@ -404,6 +404,66 @@ class CliInvocationTests(unittest.TestCase):
         self.assertEqual(payload["report_path"], str(report_path))
         self.assertTrue(report_path.is_file())
 
+    def test_multi_room_real_worker_uses_per_room_wait_ranges(self) -> None:
+        output_dir = self._workspace_tmp("multi-room-per-room-wait-output")
+        csv_path = self._workspace_tmp("multi-room-per-room-wait-input") / "rooms.csv"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "room_id,url,enabled,interval_seconds,wait_min_seconds,wait_max_seconds,notes",
+                    "room-a,https://live.douyin.com/a,true,50,2,2,first",
+                    "room-b,https://live.douyin.com/b,true,50,4,4,second",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        wait_values: list[float] = []
+
+        class FakeWorker:
+            def __init__(
+                self,
+                profile_root: Path,
+                *,
+                viewport: tuple[int, int],
+                wait_after_load_seconds,
+                headless: bool = False,
+                browser_channel: str | None = None,
+            ) -> None:
+                self.wait_after_load_seconds = wait_after_load_seconds
+
+            def capture_url(self, *, account_id: str, url: str, screenshot_path: Path):
+                wait_values.append(self.wait_after_load_seconds())
+                screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                screenshot_path.write_bytes(b"png")
+                from douyin_capture.browser_worker import BrowserCaptureResult
+
+                return BrowserCaptureResult(final_url=url, page_title="Fake Live", screenshot_path=str(screenshot_path))
+
+        with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
+            with patch("sys.stdout"):
+                exit_code = main(
+                    [
+                        "multi-room",
+                        "--rooms-csv",
+                        str(csv_path),
+                        "--account-id",
+                        "account-1",
+                        "--output-dir",
+                        str(output_dir),
+                        "--report-path",
+                        str(output_dir / "multi-room-report.md"),
+                        "--max-captures",
+                        "2",
+                        "--wait-min-seconds",
+                        "8",
+                        "--wait-max-seconds",
+                        "8",
+                    ]
+                )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(wait_values, [2, 4])
+
     def test_risk_probe_matrix_dry_run_generates_report_from_repo_root(self) -> None:
         output_dir = self._workspace_tmp("cli-risk-matrix-output")
         report_path = self._workspace_tmp("cli-risk-matrix-report") / "matrix-report.md"

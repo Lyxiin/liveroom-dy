@@ -5,7 +5,7 @@ if "%~2"=="" (
   echo Usage: scripts\run-multi-room.cmd ROOMS_CSV ACCOUNT_ID
   echo Example: scripts\run-multi-room.cmd .\single-room-rooms.csv douyin-002-edge
   echo Defaults: interval=50 reload=5 wait_seconds=random 8-10 browser_channel=msedge
-  echo Edit the CSV while this is running to add, disable, or remove rooms.
+  echo Edit the CSV while this is running to add, disable, remove rooms, or change timing.
   exit /b 2
 )
 
