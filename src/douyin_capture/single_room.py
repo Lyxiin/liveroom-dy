@@ -12,7 +12,7 @@ from douyin_capture.risk_probe import run_risk_probe
 from douyin_capture.time_utils import now_shanghai
 
 SINGLE_ROOM_ROUNDS_PER_INTERVAL = 3
-SINGLE_ROOM_INTERVALS_SECONDS = [200]
+SINGLE_ROOM_INTERVALS_SECONDS = [100]
 SINGLE_ROOM_WAIT_MIN_SECONDS = 8
 SINGLE_ROOM_WAIT_MAX_SECONDS = 10
 SINGLE_ROOM_BROWSER_CHANNEL = "msedge"

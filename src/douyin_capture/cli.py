@@ -98,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     single_room = subparsers.add_parser(
         "single-room",
-        help="Run the single-room 200-second interval capture",
+        help="Run the single-room 100-second interval capture",
     )
     single_room.add_argument("--url", required=True)
     single_room.add_argument("--account-id", required=True)
