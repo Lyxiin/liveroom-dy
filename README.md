@@ -54,6 +54,14 @@ room-002,https://live.douyin.com/second,true,80,5,7,second live room
 
 Changing `interval_seconds` recalculates that room's next capture from its last capture finish time. Changing `wait_min_seconds` / `wait_max_seconds` takes effect on that room's next screenshot. CSV files without the wait columns still use the command defaults.
 
+For phone alerts on risk-control pauses, install ntfy on your phone, subscribe to a private topic, and set:
+
+```powershell
+$env:MULTI_ROOM_PAUSE_NTFY_URL = "https://ntfy.sh/your-private-topic"
+```
+
+If a verification page, login-required page, or abnormal risk-control page is captured, the scheduler pauses all rooms, writes pause details to JSON/report, and sends the ntfy notification. It does not try to solve or bypass verification.
+
 ## 单直播间采集快速启动
 
 推荐先使用专用骨架入口，默认按 `50s` 间隔采集 `3` 轮；每次截图前页面等待随机 `8~10s`：

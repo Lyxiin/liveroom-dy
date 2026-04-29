@@ -6,6 +6,7 @@ if "%~2"=="" (
   echo Example: scripts\run-multi-room.cmd .\single-room-rooms.csv douyin-002-edge
   echo Defaults: interval=50 reload=5 wait_seconds=random 8-10 browser_channel=msedge
   echo Edit the CSV while this is running to add, disable, remove rooms, or change timing.
+  echo Optional: set MULTI_ROOM_PAUSE_NTFY_URL to receive phone alerts on risk-control pause.
   exit /b 2
 )
 

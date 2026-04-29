@@ -17,6 +17,14 @@ DEFAULT_MULTI_ROOM_WAIT_MIN_SECONDS = 8
 DEFAULT_MULTI_ROOM_WAIT_MAX_SECONDS = 10
 DEFAULT_MULTI_ROOM_OUTPUT_DIR = Path("data/single-room/output")
 DEFAULT_MULTI_ROOM_REPORT_DIR = Path("data/single-room/reports")
+RISK_CONTROL_STOP_REASONS = frozenset(
+    {
+        "abnormal_page",
+        "login_required",
+        "blocked_or_verification",
+        "manual_review_required",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +50,43 @@ class MultiRoomCaptureRoom:
 
 
 @dataclass(frozen=True, slots=True)
+class MultiRoomPauseEvent:
+    account_id: str
+    room_id: str
+    url: str
+    stop_reason: str
+    error_code: str
+    error_message: str
+    paused_at: str
+    screenshot_path: str | None = None
+
+    def to_dict(self) -> dict[str, str | None]:
+        return {
+            "account_id": self.account_id,
+            "room_id": self.room_id,
+            "url": self.url,
+            "stop_reason": self.stop_reason,
+            "error_code": self.error_code,
+            "error_message": self.error_message,
+            "paused_at": self.paused_at,
+            "screenshot_path": self.screenshot_path,
+        }
+
+    def alert_message(self) -> str:
+        screenshot_line = f"\nScreenshot: {self.screenshot_path}" if self.screenshot_path else ""
+        return (
+            "Douyin capture paused for manual review.\n"
+            f"Account: {self.account_id}\n"
+            f"Room: {self.room_id}\n"
+            f"Reason: {self.stop_reason}\n"
+            f"Error: {self.error_code}: {self.error_message}\n"
+            f"Paused at: {self.paused_at}\n"
+            f"URL: {self.url}"
+            f"{screenshot_line}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class MultiRoomSchedulerResult:
     phase: str
     account_id: str
@@ -53,6 +98,14 @@ class MultiRoomSchedulerResult:
     failure_count: int
     config_reload_count: int
     stop_reason: str | None
+    paused: bool
+    paused_at: str | None
+    paused_room_id: str | None
+    pause_reason: str | None
+    pause_message: str | None
+    pause_screenshot_path: str | None
+    pause_alert_sent: bool
+    pause_alert_error: str | None
     report_path: str | None
     started_at: str
     finished_at: str
@@ -71,6 +124,14 @@ class MultiRoomSchedulerResult:
             "failure_count": self.failure_count,
             "config_reload_count": self.config_reload_count,
             "stop_reason": self.stop_reason,
+            "paused": self.paused,
+            "paused_at": self.paused_at,
+            "paused_room_id": self.paused_room_id,
+            "pause_reason": self.pause_reason,
+            "pause_message": self.pause_message,
+            "pause_screenshot_path": self.pause_screenshot_path,
+            "pause_alert_sent": self.pause_alert_sent,
+            "pause_alert_error": self.pause_alert_error,
             "report_path": self.report_path,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
@@ -159,6 +220,7 @@ def run_multi_room_scheduler(
     viewport: tuple[int, int] = (1280, 720),
     progress_fn: Callable[[str], None] | None = None,
     before_capture_fn: Callable[[MultiRoomCaptureRoom], None] | None = None,
+    pause_alert_fn: Callable[[MultiRoomPauseEvent], None] | None = None,
 ) -> MultiRoomSchedulerResult:
     if default_interval_seconds < 1:
         raise ValueError("default_interval_seconds must be at least 1")
@@ -179,8 +241,11 @@ def run_multi_room_scheduler(
     config_reload_count = 0
     next_reload_at: datetime | None = None
     stop_reason: str | None = None
+    pause_event: MultiRoomPauseEvent | None = None
+    pause_alert_sent = False
+    pause_alert_error: str | None = None
 
-    while max_captures is None or len(records) + len(failures) < max_captures:
+    while pause_event is None and (max_captures is None or len(records) + len(failures) < max_captures):
         now = now_fn()
         _require_timezone(now, "now")
 
@@ -230,6 +295,8 @@ def run_multi_room_scheduler(
                     records.append(record)
                     _emit_progress(progress_fn, f"multi-room room {room.room_id} capture success")
                 except Exception as exc:
+                    failure_stop_reason = getattr(exc, "stop_reason", exc.__class__.__name__)
+                    failure_screenshot_path = getattr(exc, "screenshot_path", None)
                     failures.append(
                         BatchCaptureFailure(
                             room_id=room.room_id,
@@ -242,11 +309,39 @@ def run_multi_room_scheduler(
                         progress_fn,
                         f"multi-room room {room.room_id} capture failure {exc.__class__.__name__}: {exc}",
                     )
+                    if _is_risk_control_exception(exc):
+                        paused_at = now_fn()
+                        _require_timezone(paused_at, "paused_at")
+                        pause_event = MultiRoomPauseEvent(
+                            account_id=account_id,
+                            room_id=room.room_id,
+                            url=room.url,
+                            stop_reason=failure_stop_reason,
+                            error_code=exc.__class__.__name__,
+                            error_message=str(exc),
+                            paused_at=paused_at.isoformat(),
+                            screenshot_path=failure_screenshot_path,
+                        )
+                        stop_reason = failure_stop_reason
+                        _emit_progress(
+                            progress_fn,
+                            f"multi-room paused room_id={room.room_id} reason={failure_stop_reason}",
+                        )
+                        if pause_alert_fn is not None:
+                            try:
+                                pause_alert_fn(pause_event)
+                                pause_alert_sent = True
+                            except Exception as alert_exc:
+                                pause_alert_error = f"{alert_exc.__class__.__name__}: {alert_exc}"
+                                _emit_progress(progress_fn, f"multi-room pause alert failed {pause_alert_error}")
+                        break
                 finished_at = now_fn()
                 _require_timezone(finished_at, "capture_finished_at")
                 if room.room_id in states:
                     states[room.room_id].last_finished_at = finished_at
                     states[room.room_id].next_due_at = finished_at + timedelta(seconds=room.interval_seconds)
+            if pause_event is not None:
+                break
             continue
 
         sleep_for = _seconds_until_next_event(states, next_reload_at, now)
@@ -268,6 +363,14 @@ def run_multi_room_scheduler(
         failure_count=len(failures),
         config_reload_count=config_reload_count,
         stop_reason=stop_reason,
+        paused=pause_event is not None,
+        paused_at=pause_event.paused_at if pause_event is not None else None,
+        paused_room_id=pause_event.room_id if pause_event is not None else None,
+        pause_reason=pause_event.stop_reason if pause_event is not None else None,
+        pause_message=pause_event.alert_message() if pause_event is not None else None,
+        pause_screenshot_path=pause_event.screenshot_path if pause_event is not None else None,
+        pause_alert_sent=pause_alert_sent,
+        pause_alert_error=pause_alert_error,
         report_path=str(report_path) if report_path is not None else None,
         started_at=started_at.isoformat(),
         finished_at=finished_at.isoformat(),
@@ -294,6 +397,21 @@ def render_multi_room_report(result: MultiRoomSchedulerResult) -> str:
         f"- `{failure.room_id}` {failure.error_code}: {failure.error_message}"
         for failure in result.failures
     ) or "- none"
+    pause_text = (
+        "\n".join(
+            [
+                f"- Paused at: {result.paused_at}",
+                f"- Room: `{result.paused_room_id}`",
+                f"- Reason: {result.pause_reason}",
+                f"- Message: {result.pause_message}",
+                f"- Screenshot: `{result.pause_screenshot_path}`",
+                f"- Alert sent: {_yes_no(result.pause_alert_sent)}",
+                f"- Alert error: {result.pause_alert_error or 'none'}",
+            ]
+        )
+        if result.paused
+        else "- none"
+    )
     return f"""# Multi-Room Capture Report
 
 ## Run
@@ -306,6 +424,7 @@ def render_multi_room_report(result: MultiRoomSchedulerResult) -> str:
 - Started at: {result.started_at}
 - Finished at: {result.finished_at}
 - Stop reason: {result.stop_reason or "none"}
+- Paused: {_yes_no(result.paused)}
 
 ## Summary
 
@@ -320,6 +439,10 @@ def render_multi_room_report(result: MultiRoomSchedulerResult) -> str:
 ## Failures
 
 {failures_text}
+
+## Pause
+
+{pause_text}
 """
 
 
@@ -384,6 +507,14 @@ def _validate_wait_range(minimum: int, maximum: int) -> None:
         raise ValueError("wait seconds must be at least 0")
     if minimum > maximum:
         raise ValueError("wait_min_seconds cannot be greater than wait_max_seconds")
+
+
+def _is_risk_control_exception(exc: Exception) -> bool:
+    return str(getattr(exc, "stop_reason", "")) in RISK_CONTROL_STOP_REASONS
+
+
+def _yes_no(value: bool) -> str:
+    return "yes" if value else "no"
 
 
 def _require_timezone(value: datetime, name: str) -> None:

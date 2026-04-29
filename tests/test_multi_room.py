@@ -8,16 +8,26 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from douyin_capture.browser_worker import BrowserCaptureResult
+from douyin_capture.capture import InvalidCaptureContentError
 from douyin_capture.multi_room import MultiRoomCaptureRoom, load_multi_room_csv, run_multi_room_scheduler
 
 
 class FakeBrowserWorker:
-    def __init__(self) -> None:
+    def __init__(self, *, fail_on_call: int | None = None) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.fail_on_call = fail_on_call
 
     def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
         self.calls.append((account_id, url))
         screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.fail_on_call is not None and len(self.calls) == self.fail_on_call:
+            screenshot_path.write_bytes(b"blocked")
+            raise InvalidCaptureContentError(
+                "captured abnormal page content: security verification",
+                screenshot_path=str(screenshot_path),
+                marker="security verification",
+                stop_reason="blocked_or_verification",
+            )
         screenshot_path.write_bytes(b"png")
         return BrowserCaptureResult(
             final_url=url,
@@ -190,6 +200,42 @@ class MultiRoomSchedulerTests(unittest.TestCase):
 
         self.assertEqual([record.room_id for record in result.records], ["room-a", "room-a"])
         self.assertEqual(wait_ranges, [(8, 10), (2, 3)])
+
+    def test_scheduler_pauses_all_rooms_on_risk_control_failure(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-risk-pause")
+        worker = FakeBrowserWorker(fail_on_call=1)
+        pause_events = []
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=worker,
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=3,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=lambda _path, *, default_interval_seconds: [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+                MultiRoomCaptureRoom("room-b", "https://live.douyin.com/b", interval_seconds=50),
+            ],
+            pause_alert_fn=pause_events.append,
+        )
+
+        self.assertTrue(result.paused)
+        self.assertEqual(result.stop_reason, "blocked_or_verification")
+        self.assertEqual(result.paused_room_id, "room-a")
+        self.assertEqual(result.failure_count, 1)
+        self.assertEqual(result.success_count, 0)
+        self.assertEqual(len(worker.calls), 1)
+        self.assertEqual(len(pause_events), 1)
+        self.assertEqual(pause_events[0].room_id, "room-a")
+        self.assertEqual(pause_events[0].stop_reason, "blocked_or_verification")
+        self.assertTrue(Path(result.pause_screenshot_path).is_file())
+        self.assertTrue(result.pause_alert_sent)
+        self.assertIsNone(result.pause_alert_error)
 
     def test_scheduler_writes_timestamped_report_without_overwriting_previous_result(self) -> None:
         clock = ManualClock()

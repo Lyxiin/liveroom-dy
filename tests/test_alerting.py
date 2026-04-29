@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from douyin_capture.alerting import FeishuAlertClient, build_feishu_text_payload
+from douyin_capture.alerting import FeishuAlertClient, NtfyAlertClient, build_feishu_text_payload
 
 
 class FakeOpener:
@@ -48,6 +48,22 @@ class AlertingTests(unittest.TestCase):
         self.assertEqual(timeout, 10)
         sent = json.loads(request.data.decode("utf-8"))
         self.assertEqual(sent["content"]["text"], "账号登录失效\n- account=account-a")
+
+    def test_ntfy_client_sends_text_payload(self) -> None:
+        opener = FakeOpener()
+        client = NtfyAlertClient("https://ntfy.sh/private-topic", opener=opener)
+
+        client.send_text("Douyin capture paused", "Room room-a needs manual review")
+
+        self.assertEqual(len(opener.requests), 1)
+        request, timeout = opener.requests[0]
+        self.assertEqual(request.full_url, "https://ntfy.sh/private-topic")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.headers["Content-type"], "text/plain; charset=utf-8")
+        self.assertEqual(request.headers["Title"], "Douyin capture paused")
+        self.assertEqual(request.headers["Priority"], "high")
+        self.assertEqual(request.data.decode("utf-8"), "Room room-a needs manual review")
+        self.assertEqual(timeout, 10)
 
 
 if __name__ == "__main__":

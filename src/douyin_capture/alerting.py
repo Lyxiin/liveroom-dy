@@ -31,3 +31,24 @@ class FeishuAlertClient:
         if not raw:
             return {}
         return json.loads(raw.decode("utf-8"))
+
+
+class NtfyAlertClient:
+    def __init__(self, topic_url: str, *, opener: Any | None = None, timeout_seconds: int = 10) -> None:
+        self.topic_url = topic_url
+        self.opener = opener or urllib.request.build_opener()
+        self.timeout_seconds = timeout_seconds
+
+    def send_text(self, title: str, message: str, *, priority: str = "high") -> bytes:
+        request = urllib.request.Request(
+            self.topic_url,
+            data=message.encode("utf-8"),
+            headers={
+                "Content-Type": "text/plain; charset=utf-8",
+                "Title": title,
+                "Priority": priority,
+            },
+            method="POST",
+        )
+        with self.opener.open(request, timeout=self.timeout_seconds) as response:
+            return response.read()

@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from douyin_capture.alerting import build_feishu_text_payload
+from douyin_capture.alerting import NtfyAlertClient, build_feishu_text_payload
 from douyin_capture.browser_worker import (
     BrowserLaunchError,
     DryRunBrowserWorker,
@@ -140,6 +140,10 @@ def build_parser() -> argparse.ArgumentParser:
     multi_room.add_argument("--wait-min-seconds", type=int, default=SINGLE_ROOM_WAIT_MIN_SECONDS)
     multi_room.add_argument("--wait-max-seconds", type=int, default=SINGLE_ROOM_WAIT_MAX_SECONDS)
     multi_room.add_argument("--max-captures", type=int)
+    multi_room.add_argument(
+        "--pause-ntfy-url",
+        help="ntfy topic URL used when risk-control pause is triggered",
+    )
     multi_room.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
     multi_room.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
     multi_room.add_argument(
@@ -365,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
             minimum=args.wait_min_seconds,
             maximum=args.wait_max_seconds,
         )
+        pause_alert_url = args.pause_ntfy_url or config.multi_room_pause_ntfy_url
+        pause_alert_fn = _build_pause_alert_fn(pause_alert_url)
         browser_worker = (
             DryRunBrowserWorker()
             if args.dry_run
@@ -393,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
                 sleep_fn=time.sleep,
                 progress_fn=_print_progress,
                 before_capture_fn=wait_controller.use_room,
+                pause_alert_fn=pause_alert_fn,
             )
         except (BrowserLaunchError, PatchrightUnavailableError) as exc:
             print(str(exc), file=sys.stderr)
@@ -490,6 +497,17 @@ class _MultiRoomWaitController:
 
     def random_wait_seconds(self) -> float:
         return random_page_wait_seconds(minimum=self.minimum, maximum=self.maximum)
+
+
+def _build_pause_alert_fn(ntfy_url: str | None):
+    if not ntfy_url:
+        return None
+    client = NtfyAlertClient(ntfy_url)
+
+    def send_pause_alert(event) -> None:
+        client.send_text("Douyin capture paused", event.alert_message())
+
+    return send_pause_alert
 
 
 def _default_multi_room_report_path() -> Path:
