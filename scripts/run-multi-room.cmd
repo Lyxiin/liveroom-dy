@@ -7,6 +7,7 @@ if "%~2"=="" (
   echo Defaults: interval=50 reload=5 wait_seconds=random 8-10 browser_channel=msedge
   echo Edit the CSV while this is running to add, disable, remove rooms, or change timing.
   echo Optional: set MULTI_ROOM_PAUSE_NTFY_URL to receive phone alerts on risk-control pause.
+  echo Optional: set MULTI_ROOM_PAUSE_STOP_REASONS to choose pause+ntfy reasons, e.g. login_required,blocked_or_verification.
   exit /b 2
 )
 

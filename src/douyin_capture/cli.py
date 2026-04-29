@@ -21,6 +21,7 @@ from douyin_capture.multi_room import (
     DEFAULT_MULTI_ROOM_RELOAD_SECONDS,
     DEFAULT_MULTI_ROOM_REPORT_DIR,
     MultiRoomCaptureRoom,
+    parse_multi_room_pause_stop_reasons,
     run_multi_room_scheduler,
 )
 from douyin_capture.risk_matrix import (
@@ -143,6 +144,14 @@ def build_parser() -> argparse.ArgumentParser:
     multi_room.add_argument(
         "--pause-ntfy-url",
         help="ntfy topic URL used when risk-control pause is triggered",
+    )
+    multi_room.add_argument(
+        "--pause-stop-reasons",
+        help=(
+            "Comma-separated stop reasons that pause all rooms and send ntfy; "
+            "supported values include login_required, blocked_or_verification, "
+            "abnormal_page, server_error, live_ended, all, none"
+        ),
     )
     multi_room.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
     multi_room.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
@@ -384,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         report_path = args.report_path or _default_multi_room_report_path()
         try:
+            pause_stop_reasons = parse_multi_room_pause_stop_reasons(
+                args.pause_stop_reasons or config.multi_room_pause_stop_reasons
+            )
             result = run_multi_room_scheduler(
                 rooms_csv=args.rooms_csv,
                 account_id=args.account_id,
@@ -399,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
                 sleep_fn=time.sleep,
                 progress_fn=_print_progress,
                 before_capture_fn=wait_controller.use_room,
+                pause_stop_reasons=pause_stop_reasons,
                 pause_alert_fn=pause_alert_fn,
             )
         except (BrowserLaunchError, PatchrightUnavailableError) as exc:

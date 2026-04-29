@@ -18,6 +18,7 @@ class ConfigTests(unittest.TestCase):
                 "OSS_ACCESS_KEY_SECRET": "access-secret",
                 "FEISHU_WEBHOOK_URL": "https://open.feishu.cn/open-apis/bot/v2/hook/token",
                 "MULTI_ROOM_PAUSE_NTFY_URL": "https://ntfy.sh/private-topic",
+                "MULTI_ROOM_PAUSE_STOP_REASONS": "login_required,live_ended",
                 "CAPTURE_OUTPUT_DIR": "runtime/output",
                 "BROWSER_PROFILE_ROOT": "runtime/profiles",
                 "MIN_INTERVAL_SECONDS": "900",
@@ -32,6 +33,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.oss_bucket, "douyin-capture")
         self.assertEqual(config.feishu_webhook_url, "https://open.feishu.cn/open-apis/bot/v2/hook/token")
         self.assertEqual(config.multi_room_pause_ntfy_url, "https://ntfy.sh/private-topic")
+        self.assertEqual(config.multi_room_pause_stop_reasons, "login_required,live_ended")
         self.assertEqual(config.capture_output_dir, Path("runtime/output"))
         self.assertEqual(config.browser_profile_root, Path("runtime/profiles"))
         self.assertEqual(config.min_interval_seconds, 900)

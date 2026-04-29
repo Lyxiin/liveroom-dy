@@ -532,6 +532,79 @@ class CliInvocationTests(unittest.TestCase):
         self.assertEqual(sent_messages[0][0], "Douyin capture paused")
         self.assertIn("Room: room-a", sent_messages[0][1])
 
+    def test_multi_room_sends_ntfy_for_configured_live_ended_pause(self) -> None:
+        output_dir = self._workspace_tmp("multi-room-live-ended-pause-output")
+        csv_path = self._workspace_tmp("multi-room-live-ended-pause-input") / "rooms.csv"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "room_id,url,enabled,interval_seconds,notes",
+                    "room-a,https://live.douyin.com/a,true,50,first",
+                    "room-b,https://live.douyin.com/b,true,50,second",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        sent_messages: list[tuple[str, str]] = []
+
+        class FakeWorker:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def capture_url(self, *, account_id: str, url: str, screenshot_path: Path):
+                from douyin_capture.browser_worker import BrowserCaptureResult
+
+                screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                screenshot_path.write_bytes(b"ended")
+                return BrowserCaptureResult(
+                    final_url=url,
+                    page_title="Fake Live Room",
+                    screenshot_path=str(screenshot_path),
+                    page_text_excerpt="直播已结束",
+                )
+
+        class FakeNtfyClient:
+            def __init__(self, topic_url: str) -> None:
+                self.topic_url = topic_url
+
+            def send_text(self, title: str, message: str) -> None:
+                sent_messages.append((title, message))
+
+        with patch.dict(
+            os.environ,
+            {
+                "MULTI_ROOM_PAUSE_NTFY_URL": "https://ntfy.sh/private-topic",
+                "MULTI_ROOM_PAUSE_STOP_REASONS": "live_ended",
+            },
+        ):
+            with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
+                with patch("douyin_capture.cli.NtfyAlertClient", FakeNtfyClient):
+                    with patch("sys.stdout") as stdout:
+                        exit_code = main(
+                            [
+                                "multi-room",
+                                "--rooms-csv",
+                                str(csv_path),
+                                "--account-id",
+                                "account-1",
+                                "--output-dir",
+                                str(output_dir),
+                                "--report-path",
+                                str(output_dir / "multi-room-report.md"),
+                                "--max-captures",
+                                "2",
+                            ]
+                        )
+
+        self.assertEqual(exit_code, 1)
+        payload = json.loads("".join(call.args[0] for call in stdout.write.call_args_list))
+        self.assertTrue(payload["paused"])
+        self.assertEqual(payload["stop_reason"], "live_ended")
+        self.assertEqual(payload["pause_stop_reasons"], ["live_ended"])
+        self.assertTrue(payload["pause_alert_sent"])
+        self.assertEqual(len(sent_messages), 1)
+        self.assertIn("Reason: live_ended", sent_messages[0][1])
+
     def test_risk_probe_matrix_dry_run_generates_report_from_repo_root(self) -> None:
         output_dir = self._workspace_tmp("cli-risk-matrix-output")
         report_path = self._workspace_tmp("cli-risk-matrix-report") / "matrix-report.md"

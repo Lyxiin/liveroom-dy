@@ -15,6 +15,7 @@ class AppConfig:
     oss_access_key_secret: str | None
     feishu_webhook_url: str | None
     multi_room_pause_ntfy_url: str | None
+    multi_room_pause_stop_reasons: str | None
     capture_output_dir: Path
     browser_profile_root: Path
     timezone: str
@@ -45,6 +46,7 @@ class AppConfig:
             oss_access_key_secret=source.get("OSS_ACCESS_KEY_SECRET"),
             feishu_webhook_url=source.get("FEISHU_WEBHOOK_URL"),
             multi_room_pause_ntfy_url=source.get("MULTI_ROOM_PAUSE_NTFY_URL"),
+            multi_room_pause_stop_reasons=source.get("MULTI_ROOM_PAUSE_STOP_REASONS"),
             capture_output_dir=Path(source.get("CAPTURE_OUTPUT_DIR", "data/output")),
             browser_profile_root=Path(source.get("BROWSER_PROFILE_ROOT", "data/profiles")),
             timezone=source.get("TZ", "Asia/Shanghai"),

@@ -9,7 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from douyin_capture.browser_worker import BrowserCaptureResult
 from douyin_capture.capture import InvalidCaptureContentError
-from douyin_capture.multi_room import MultiRoomCaptureRoom, load_multi_room_csv, run_multi_room_scheduler
+from douyin_capture.multi_room import (
+    DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS,
+    MultiRoomCaptureRoom,
+    load_multi_room_csv,
+    parse_multi_room_pause_stop_reasons,
+    run_multi_room_scheduler,
+)
 
 
 class FakeBrowserWorker:
@@ -284,6 +290,53 @@ class MultiRoomSchedulerTests(unittest.TestCase):
         self.assertEqual([record.room_id for record in result.records], ["room-b", "room-b"])
         self.assertEqual(len(worker.calls), 4)
         self.assertEqual(pause_events, [])
+
+    def test_scheduler_pauses_and_alerts_for_configured_live_ended_reason(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-configured-live-ended-pause")
+        worker = FakeBrowserWorker(page_text_by_call={1: "直播已结束"})
+        pause_events = []
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=worker,
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=3,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=lambda _path, *, default_interval_seconds: [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+                MultiRoomCaptureRoom("room-b", "https://live.douyin.com/b", interval_seconds=50),
+            ],
+            pause_stop_reasons={"live_ended"},
+            pause_alert_fn=pause_events.append,
+        )
+
+        self.assertTrue(result.paused)
+        self.assertEqual(result.stop_reason, "live_ended")
+        self.assertEqual(result.paused_room_id, "room-a")
+        self.assertEqual(result.pause_stop_reasons, ["live_ended"])
+        self.assertEqual(result.failure_count, 1)
+        self.assertEqual(result.success_count, 0)
+        self.assertEqual(len(worker.calls), 1)
+        self.assertEqual(len(pause_events), 1)
+        self.assertEqual(pause_events[0].stop_reason, "live_ended")
+        self.assertTrue(result.pause_alert_sent)
+        self.assertTrue(Path(result.failures[0].metadata_path).is_file())
+
+    def test_parse_multi_room_pause_stop_reasons_supports_none_and_all(self) -> None:
+        self.assertEqual(parse_multi_room_pause_stop_reasons(None), DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS)
+        self.assertEqual(parse_multi_room_pause_stop_reasons("none"), frozenset())
+        self.assertIn("live_ended", parse_multi_room_pause_stop_reasons("all"))
+        self.assertEqual(
+            parse_multi_room_pause_stop_reasons("login_required, live_ended"),
+            frozenset({"login_required", "live_ended"}),
+        )
+        with self.assertRaisesRegex(ValueError, "unsupported pause stop reason"):
+            parse_multi_room_pause_stop_reasons("not-a-reason")
 
     def test_scheduler_writes_timestamped_report_without_overwriting_previous_result(self) -> None:
         clock = ManualClock()

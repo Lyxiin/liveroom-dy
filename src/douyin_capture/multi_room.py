@@ -17,7 +17,17 @@ DEFAULT_MULTI_ROOM_WAIT_MIN_SECONDS = 8
 DEFAULT_MULTI_ROOM_WAIT_MAX_SECONDS = 10
 DEFAULT_MULTI_ROOM_OUTPUT_DIR = Path("data/single-room/output")
 DEFAULT_MULTI_ROOM_REPORT_DIR = Path("data/single-room/reports")
-RISK_CONTROL_STOP_REASONS = frozenset(
+SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS = frozenset(
+    {
+        "abnormal_page",
+        "login_required",
+        "blocked_or_verification",
+        "manual_review_required",
+        "server_error",
+        "live_ended",
+    }
+)
+DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS = frozenset(
     {
         "abnormal_page",
         "login_required",
@@ -98,6 +108,7 @@ class MultiRoomSchedulerResult:
     failure_count: int
     config_reload_count: int
     stop_reason: str | None
+    pause_stop_reasons: list[str]
     paused: bool
     paused_at: str | None
     paused_room_id: str | None
@@ -124,6 +135,7 @@ class MultiRoomSchedulerResult:
             "failure_count": self.failure_count,
             "config_reload_count": self.config_reload_count,
             "stop_reason": self.stop_reason,
+            "pause_stop_reasons": self.pause_stop_reasons,
             "paused": self.paused,
             "paused_at": self.paused_at,
             "paused_room_id": self.paused_room_id,
@@ -220,6 +232,7 @@ def run_multi_room_scheduler(
     viewport: tuple[int, int] = (1280, 720),
     progress_fn: Callable[[str], None] | None = None,
     before_capture_fn: Callable[[MultiRoomCaptureRoom], None] | None = None,
+    pause_stop_reasons: set[str] | frozenset[str] | None = None,
     pause_alert_fn: Callable[[MultiRoomPauseEvent], None] | None = None,
 ) -> MultiRoomSchedulerResult:
     if default_interval_seconds < 1:
@@ -229,6 +242,15 @@ def run_multi_room_scheduler(
         raise ValueError("reload_seconds must be at least 1")
     if max_captures is not None and max_captures < 1:
         raise ValueError("max_captures must be at least 1")
+    pause_stop_reasons = (
+        DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS
+        if pause_stop_reasons is None
+        else frozenset(pause_stop_reasons)
+    )
+    unsupported_pause_stop_reasons = pause_stop_reasons - SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS
+    if unsupported_pause_stop_reasons:
+        unsupported = ", ".join(sorted(unsupported_pause_stop_reasons))
+        raise ValueError(f"unsupported pause stop reason: {unsupported}")
 
     rooms_csv = Path(rooms_csv)
     loader = load_rooms_fn
@@ -313,7 +335,7 @@ def run_multi_room_scheduler(
                         progress_fn,
                         f"multi-room room {room.room_id} capture failure {exc.__class__.__name__}: {exc}",
                     )
-                    if _is_risk_control_exception(exc):
+                    if _should_pause_for_exception(exc, pause_stop_reasons):
                         paused_at = now_fn()
                         _require_timezone(paused_at, "paused_at")
                         pause_event = MultiRoomPauseEvent(
@@ -367,6 +389,7 @@ def run_multi_room_scheduler(
         failure_count=len(failures),
         config_reload_count=config_reload_count,
         stop_reason=stop_reason,
+        pause_stop_reasons=sorted(pause_stop_reasons),
         paused=pause_event is not None,
         paused_at=pause_event.paused_at if pause_event is not None else None,
         paused_room_id=pause_event.room_id if pause_event is not None else None,
@@ -431,6 +454,7 @@ def render_multi_room_report(result: MultiRoomSchedulerResult) -> str:
 - Started at: {result.started_at}
 - Finished at: {result.finished_at}
 - Stop reason: {result.stop_reason or "none"}
+- Pause stop reasons: {", ".join(result.pause_stop_reasons) or "none"}
 - Paused: {_yes_no(result.paused)}
 
 ## Summary
@@ -516,8 +540,32 @@ def _validate_wait_range(minimum: int, maximum: int) -> None:
         raise ValueError("wait_min_seconds cannot be greater than wait_max_seconds")
 
 
-def _is_risk_control_exception(exc: Exception) -> bool:
-    return str(getattr(exc, "stop_reason", "")) in RISK_CONTROL_STOP_REASONS
+def parse_multi_room_pause_stop_reasons(value: str | None) -> frozenset[str]:
+    if value is None or value.strip() == "":
+        return DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS
+    tokens = [token.strip() for token in value.split(",") if token.strip()]
+    lowered_tokens = [token.lower() for token in tokens]
+    if not lowered_tokens:
+        return DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS
+    if "none" in lowered_tokens:
+        if len(lowered_tokens) > 1:
+            raise ValueError("pause stop reason 'none' cannot be combined with other values")
+        return frozenset()
+    if "all" in lowered_tokens:
+        if len(lowered_tokens) > 1:
+            raise ValueError("pause stop reason 'all' cannot be combined with other values")
+        return SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS
+    parsed = frozenset(lowered_tokens)
+    unsupported = parsed - SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS
+    if unsupported:
+        unsupported_text = ", ".join(sorted(unsupported))
+        supported_text = ", ".join(sorted(SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS | {"all", "none"}))
+        raise ValueError(f"unsupported pause stop reason: {unsupported_text}; supported values: {supported_text}")
+    return parsed
+
+
+def _should_pause_for_exception(exc: Exception, pause_stop_reasons: frozenset[str]) -> bool:
+    return str(getattr(exc, "stop_reason", "")) in pause_stop_reasons
 
 
 def _yes_no(value: bool) -> str:
