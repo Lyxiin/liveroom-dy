@@ -147,7 +147,7 @@ class RiskMatrixRunnerTests(unittest.TestCase):
         self.assertEqual(result.recommended_interval_seconds, 600)
         self.assertEqual(len(worker.calls), 3)
 
-    def test_run_risk_probe_matrix_stops_on_abnormal_page_content(self) -> None:
+    def test_run_risk_probe_matrix_records_server_error_page_content(self) -> None:
         output_dir = self._workspace_tmp("risk-matrix-abnormal-page")
 
         result = run_risk_probe_matrix(
@@ -163,7 +163,7 @@ class RiskMatrixRunnerTests(unittest.TestCase):
         self.assertEqual([interval.interval_seconds for interval in result.intervals], [300])
         self.assertEqual(result.success_count, 0)
         self.assertEqual(result.failure_count, 1)
-        self.assertEqual(result.stop_reason, "abnormal_page")
+        self.assertEqual(result.stop_reason, "server_error")
         self.assertEqual(result.failures[0].error_code, "InvalidCaptureContentError")
         self.assertIn("服务器开小差了", result.failures[0].error_message)
         self.assertTrue(Path(result.failures[0].screenshot_path).is_file())

@@ -12,21 +12,22 @@ from douyin_capture.storage.local import LocalCaptureStorage
 from douyin_capture.time_utils import now_shanghai
 
 
-ABNORMAL_CAPTURE_MARKERS = (
-    "服务器开小差了",
-    "请稍后重试",
-    "页面不存在",
-    "内容不存在",
-    "网络异常",
-    "访问过于频繁",
-    "操作过于频繁",
-    "安全验证",
-    "验证码登录",
-    "扫码登录",
-    "登录后免费畅享高清视频",
-    "直播已结束",
-    "暂未开播",
+ABNORMAL_CAPTURE_MARKER_REASONS = (
+    ("服务器开小差了", "server_error"),
+    ("请稍后重试", "server_error"),
+    ("直播已结束", "live_ended"),
+    ("暂未开播", "live_ended"),
+    ("访问过于频繁", "blocked_or_verification"),
+    ("操作过于频繁", "blocked_or_verification"),
+    ("安全验证", "blocked_or_verification"),
+    ("验证码登录", "login_required"),
+    ("扫码登录", "login_required"),
+    ("登录后免费畅享高清视频", "login_required"),
+    ("页面不存在", "abnormal_page"),
+    ("内容不存在", "abnormal_page"),
+    ("网络异常", "abnormal_page"),
 )
+ABNORMAL_CAPTURE_MARKERS = tuple(marker for marker, _reason in ABNORMAL_CAPTURE_MARKER_REASONS)
 
 
 class BrowserWorker(Protocol):
@@ -42,11 +43,13 @@ class InvalidCaptureContentError(RuntimeError):
         screenshot_path: str,
         marker: str,
         stop_reason: str = "abnormal_page",
+        metadata_path: str | None = None,
     ) -> None:
         super().__init__(message)
         self.screenshot_path = screenshot_path
         self.marker = marker
         self.stop_reason = stop_reason
+        self.metadata_path = metadata_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,13 +84,19 @@ class BatchCaptureFailure:
     url: str
     error_code: str
     error_message: str
+    stop_reason: str | None = None
+    screenshot_path: str | None = None
+    metadata_path: str | None = None
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, str | None]:
         return {
             "room_id": self.room_id,
             "url": self.url,
             "error_code": self.error_code,
             "error_message": self.error_message,
+            "stop_reason": self.stop_reason,
+            "screenshot_path": self.screenshot_path,
+            "metadata_path": self.metadata_path,
         }
 
 
@@ -99,7 +108,7 @@ class BatchCaptureResult:
     records: list[SingleCaptureResult]
     failures: list[BatchCaptureFailure]
 
-    def to_dict(self) -> dict[str, int | list[dict[str, str | int]] | list[dict[str, str]]]:
+    def to_dict(self) -> dict[str, int | list[dict[str, str | int]] | list[dict[str, str | None]]]:
         return {
             "total_count": self.total_count,
             "success_count": self.success_count,
@@ -135,10 +144,39 @@ def capture_single_url(
     )
     abnormal_marker = detect_abnormal_capture_page(browser_result)
     if abnormal_marker is not None:
+        stop_reason = classify_abnormal_capture_marker(abnormal_marker)
+        error_message = f"captured abnormal page content: {abnormal_marker}"
+        screenshot_bytes = Path(browser_result.screenshot_path).read_bytes()
+        metadata = CaptureMetadata(
+            record_id=record_id,
+            job_id=None,
+            room_id=room_id,
+            account_id=account_id,
+            captured_at=captured_at,
+            status=_capture_status_for_stop_reason(stop_reason),
+            source_url=url,
+            final_url=browser_result.final_url,
+            page_title=browser_result.page_title,
+            viewport_width=viewport[0],
+            viewport_height=viewport[1],
+            error_code="InvalidCaptureContentError",
+            error_message=error_message,
+            metadata_json={
+                "abnormal_marker": abnormal_marker,
+                "stop_reason": stop_reason,
+            },
+        )
+        saved = LocalCaptureStorage(output_dir).save(metadata, screenshot_bytes)
+
+        if temp_screenshot_path.exists() and str(temp_screenshot_path) != saved.local_path:
+            temp_screenshot_path.unlink()
+
         raise InvalidCaptureContentError(
-            f"captured abnormal page content: {abnormal_marker}",
-            screenshot_path=browser_result.screenshot_path,
+            error_message,
+            screenshot_path=saved.local_path,
             marker=abnormal_marker,
+            stop_reason=stop_reason,
+            metadata_path=saved.metadata_path,
         )
 
     screenshot_bytes = Path(browser_result.screenshot_path).read_bytes()
@@ -187,6 +225,24 @@ def detect_abnormal_capture_page(browser_result: BrowserCaptureResult) -> str | 
     return None
 
 
+def classify_abnormal_capture_marker(marker: str) -> str:
+    for candidate, stop_reason in ABNORMAL_CAPTURE_MARKER_REASONS:
+        if marker == candidate:
+            return stop_reason
+    return "abnormal_page"
+
+
+def _capture_status_for_stop_reason(stop_reason: str) -> CaptureStatus:
+    statuses = {
+        "live_ended": CaptureStatus.LIVE_ENDED,
+        "server_error": CaptureStatus.SERVER_ERROR,
+        "login_required": CaptureStatus.LOGIN_REQUIRED,
+        "blocked_or_verification": CaptureStatus.BLOCKED_OR_VERIFICATION,
+        "abnormal_page": CaptureStatus.ABNORMAL_PAGE,
+    }
+    return statuses.get(stop_reason, CaptureStatus.ABNORMAL_PAGE)
+
+
 def capture_rooms(
     *,
     rooms: list[LiveRoom],
@@ -225,6 +281,9 @@ def capture_rooms(
                     url=room.url,
                     error_code=exc.__class__.__name__,
                     error_message=str(exc),
+                    stop_reason=getattr(exc, "stop_reason", exc.__class__.__name__),
+                    screenshot_path=getattr(exc, "screenshot_path", None),
+                    metadata_path=getattr(exc, "metadata_path", None),
                 )
             )
 

@@ -67,7 +67,7 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(saved_metadata["viewport_height"], 720)
         self.assertEqual(saved_metadata["screenshot_bytes"], len(PNG_BYTES))
 
-    def test_capture_single_url_rejects_server_error_page_content(self) -> None:
+    def test_capture_single_url_classifies_server_error_page_content(self) -> None:
         output_dir = self._workspace_tmp("single-url-abnormal-page")
 
         with self.assertRaisesRegex(InvalidCaptureContentError, "服务器开小差了") as raised:
@@ -82,9 +82,38 @@ class CaptureTests(unittest.TestCase):
                 viewport=(1280, 720),
             )
 
-        self.assertEqual(raised.exception.stop_reason, "abnormal_page")
+        self.assertEqual(raised.exception.stop_reason, "server_error")
         self.assertTrue(Path(raised.exception.screenshot_path).is_file())
-        self.assertFalse(list(output_dir.glob("douyin/live/**/*.json")))
+        metadata_path = Path(raised.exception.metadata_path)
+        self.assertTrue(metadata_path.is_file())
+        saved_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved_metadata["status"], "server_error")
+        self.assertEqual(saved_metadata["error_code"], "InvalidCaptureContentError")
+        self.assertEqual(saved_metadata["metadata_json"]["stop_reason"], "server_error")
+
+    def test_capture_single_url_classifies_live_ended_page_content(self) -> None:
+        output_dir = self._workspace_tmp("single-url-live-ended")
+
+        with self.assertRaisesRegex(InvalidCaptureContentError, "直播已结束") as raised:
+            capture_single_url(
+                room_id="room-1",
+                url="https://live.douyin.com/room-1",
+                account_id="account-1",
+                output_dir=output_dir,
+                browser_worker=FakeBrowserWorker(page_text_excerpt="直播已结束"),
+                now_fn=lambda: datetime(2026, 4, 28, 9, 5, 6, tzinfo=ZoneInfo("Asia/Shanghai")),
+                record_id_factory=lambda: "00000000-0000-0000-0000-000000000098",
+                viewport=(1280, 720),
+            )
+
+        self.assertEqual(raised.exception.stop_reason, "live_ended")
+        self.assertTrue(Path(raised.exception.screenshot_path).is_file())
+        metadata_path = Path(raised.exception.metadata_path)
+        self.assertTrue(metadata_path.is_file())
+        saved_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved_metadata["status"], "live_ended")
+        self.assertEqual(saved_metadata["error_code"], "InvalidCaptureContentError")
+        self.assertEqual(saved_metadata["metadata_json"]["stop_reason"], "live_ended")
 
     def test_capture_rooms_returns_batch_summary_for_enabled_rooms(self) -> None:
         output_dir = self._workspace_tmp("batch-capture")

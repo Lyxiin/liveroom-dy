@@ -8,6 +8,9 @@ from typing import Any
 
 class CaptureStatus(str, Enum):
     SUCCESS = "success"
+    LIVE_ENDED = "live_ended"
+    SERVER_ERROR = "server_error"
+    ABNORMAL_PAGE = "abnormal_page"
     OFFLINE = "offline"
     LOGIN_REQUIRED = "login_required"
     NAVIGATION_TIMEOUT = "navigation_timeout"

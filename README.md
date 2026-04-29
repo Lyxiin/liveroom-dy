@@ -60,7 +60,7 @@ For phone alerts on risk-control pauses, install ntfy on your phone, subscribe t
 $env:MULTI_ROOM_PAUSE_NTFY_URL = "https://ntfy.sh/your-private-topic"
 ```
 
-If a verification page, login-required page, or abnormal risk-control page is captured, the scheduler pauses all rooms, writes pause details to JSON/report, and sends the ntfy notification. It does not try to solve or bypass verification.
+If a verification page, login-required page, or abnormal risk-control page is captured, the scheduler pauses all rooms, writes pause details to JSON/report, and sends the ntfy notification. It does not try to solve or bypass verification. If a room shows "直播已结束" or "服务器开小差了", the scheduler records that capture as a failure and continues with the next room/round.
 
 ## 单直播间采集快速启动
 
@@ -78,7 +78,7 @@ cd D:\initdemo
 
 单直播间低频摸底通过后，执行 `.\scripts\risk-probe-matrix.cmd` 进入同账号多直播间矩阵摸底。默认频率为 `300,180,120,60,30,20,10` 秒，默认 `wait_seconds=8`。
 
-如果截图显示“服务器开小差了”、直播已结束或扫码登录页，本次采集会被标记为 `abnormal_page`，不会写入成功 JSON。处理方式是先替换或禁用异常 URL，再从当前摸底命令重新执行，不继续降频。
+如果截图显示“服务器开小差了”或直播已结束，本次采集会被标记为可跳过失败，记录失败原因和截图路径后继续下一个直播间/下一轮；如果出现扫码登录、验证码、安全验证等风控页面，则暂停整个任务并触发 ntfy 提醒。
 
 ## 约束
 

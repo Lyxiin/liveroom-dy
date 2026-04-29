@@ -13,9 +13,15 @@ from douyin_capture.multi_room import MultiRoomCaptureRoom, load_multi_room_csv,
 
 
 class FakeBrowserWorker:
-    def __init__(self, *, fail_on_call: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        fail_on_call: int | None = None,
+        page_text_by_call: dict[int, str] | None = None,
+    ) -> None:
         self.calls: list[tuple[str, str]] = []
         self.fail_on_call = fail_on_call
+        self.page_text_by_call = page_text_by_call or {}
 
     def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
         self.calls.append((account_id, url))
@@ -33,6 +39,7 @@ class FakeBrowserWorker:
             final_url=url,
             page_title="Fake Live Room",
             screenshot_path=str(screenshot_path),
+            page_text_excerpt=self.page_text_by_call.get(len(self.calls), ""),
         )
 
 
@@ -236,6 +243,47 @@ class MultiRoomSchedulerTests(unittest.TestCase):
         self.assertTrue(Path(result.pause_screenshot_path).is_file())
         self.assertTrue(result.pause_alert_sent)
         self.assertIsNone(result.pause_alert_error)
+
+    def test_scheduler_skips_live_ended_and_server_error_without_pausing(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-skip-terminal-page")
+        worker = FakeBrowserWorker(
+            page_text_by_call={
+                1: "服务器开小差了，请稍后重试",
+                3: "直播已结束",
+            }
+        )
+        pause_events = []
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=worker,
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=4,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=lambda _path, *, default_interval_seconds: [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+                MultiRoomCaptureRoom("room-b", "https://live.douyin.com/b", interval_seconds=50),
+            ],
+            pause_alert_fn=pause_events.append,
+        )
+
+        self.assertFalse(result.paused)
+        self.assertEqual(result.stop_reason, "max_captures_reached")
+        self.assertEqual(result.failure_count, 2)
+        self.assertEqual(result.success_count, 2)
+        self.assertEqual([failure.stop_reason for failure in result.failures], ["server_error", "live_ended"])
+        self.assertTrue(all(failure.screenshot_path for failure in result.failures))
+        self.assertTrue(all(failure.metadata_path for failure in result.failures))
+        self.assertTrue(all(Path(str(failure.screenshot_path)).is_file() for failure in result.failures))
+        self.assertTrue(all(Path(str(failure.metadata_path)).is_file() for failure in result.failures))
+        self.assertEqual([record.room_id for record in result.records], ["room-b", "room-b"])
+        self.assertEqual(len(worker.calls), 4)
+        self.assertEqual(pause_events, [])
 
     def test_scheduler_writes_timestamped_report_without_overwriting_previous_result(self) -> None:
         clock = ManualClock()

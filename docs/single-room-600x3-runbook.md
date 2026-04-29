@@ -112,10 +112,10 @@ To receive phone alerts when the scheduler pauses on risk-control pages, install
 $env:MULTI_ROOM_PAUSE_NTFY_URL = "https://ntfy.sh/your-private-topic"
 ```
 
-When a verification page, login-required page, or abnormal risk-control page appears, the scheduler pauses every room, records pause details in JSON/report, and sends an ntfy notification for manual review. It does not solve or bypass verification.
+When a verification page, login-required page, or abnormal risk-control page appears, the scheduler pauses every room, records pause details in JSON/report, and sends an ntfy notification for manual review. It does not solve or bypass verification. If a room shows "直播已结束" or "服务器开小差了", the scheduler records that capture as a failure and continues with the next room/round.
 
 ## 异常处理
 
-- 如果截图显示“服务器开小差了”、直播已结束或扫码登录页，本轮不会写成功 JSON。
+- 如果截图显示“服务器开小差了”或直播已结束，本轮会记录为可跳过失败并继续后续直播间/轮次；如果出现扫码登录、验证码、安全验证等风控页面，则暂停整个任务并触发 ntfy 提醒。
 - 如果 PowerShell 出现 `>>`，按 `Ctrl+C` 退出续行状态，再重新粘贴单行命令。
 - 如果真实运行中浏览器无法打开，先执行干跑命令确认项目骨架，再检查 Patchright、Edge 和账号 profile。

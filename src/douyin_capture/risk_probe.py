@@ -97,6 +97,9 @@ def run_risk_probe(
                     url=url,
                     error_code=exc.__class__.__name__,
                     error_message=str(exc),
+                    stop_reason=getattr(exc, "stop_reason", exc.__class__.__name__),
+                    screenshot_path=getattr(exc, "screenshot_path", None),
+                    metadata_path=getattr(exc, "metadata_path", None),
                 )
             )
             _emit_progress(
@@ -143,13 +146,20 @@ def write_risk_probe_report(result: RiskProbeResult, report_path: Path) -> None:
     report_path.write_text(render_risk_probe_report(result), encoding="utf-8")
 
 
+def _format_optional_path(label: str, path: str | None) -> str:
+    return f" {label}=`{path}`" if path else ""
+
+
 def render_risk_probe_report(result: RiskProbeResult) -> str:
     records_text = "\n".join(
         f"- {record.captured_at} `{record.room_id}` success `{record.local_path}`"
         for record in result.records
     ) or "- 无"
     failures_text = "\n".join(
-        f"- `{failure.room_id}` {failure.error_code}: {failure.error_message}"
+        f"- `{failure.room_id}` {failure.stop_reason or 'unknown'} "
+        f"{failure.error_code}: {failure.error_message}"
+        f"{_format_optional_path('screenshot', failure.screenshot_path)}"
+        f"{_format_optional_path('metadata', failure.metadata_path)}"
         for failure in result.failures
     ) or "- 无"
     ready_text = "是" if result.ready_for_batch else "否"

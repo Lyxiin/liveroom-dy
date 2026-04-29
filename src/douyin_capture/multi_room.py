@@ -297,12 +297,16 @@ def run_multi_room_scheduler(
                 except Exception as exc:
                     failure_stop_reason = getattr(exc, "stop_reason", exc.__class__.__name__)
                     failure_screenshot_path = getattr(exc, "screenshot_path", None)
+                    failure_metadata_path = getattr(exc, "metadata_path", None)
                     failures.append(
                         BatchCaptureFailure(
                             room_id=room.room_id,
                             url=room.url,
                             error_code=exc.__class__.__name__,
                             error_message=str(exc),
+                            stop_reason=failure_stop_reason,
+                            screenshot_path=failure_screenshot_path,
+                            metadata_path=failure_metadata_path,
                         )
                     )
                     _emit_progress(
@@ -394,7 +398,10 @@ def render_multi_room_report(result: MultiRoomSchedulerResult) -> str:
         for record in result.records
     ) or "- none"
     failures_text = "\n".join(
-        f"- `{failure.room_id}` {failure.error_code}: {failure.error_message}"
+        f"- `{failure.room_id}` {failure.stop_reason or 'unknown'} "
+        f"{failure.error_code}: {failure.error_message}"
+        f"{_format_optional_path('screenshot', failure.screenshot_path)}"
+        f"{_format_optional_path('metadata', failure.metadata_path)}"
         for failure in result.failures
     ) or "- none"
     pause_text = (
@@ -515,6 +522,10 @@ def _is_risk_control_exception(exc: Exception) -> bool:
 
 def _yes_no(value: bool) -> str:
     return "yes" if value else "no"
+
+
+def _format_optional_path(label: str, path: str | None) -> str:
+    return f" {label}: `{path}`" if path else ""
 
 
 def _require_timezone(value: datetime, name: str) -> None:
