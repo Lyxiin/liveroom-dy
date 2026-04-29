@@ -23,6 +23,15 @@ from douyin_capture.risk_matrix import (
 )
 from douyin_capture.risk_probe import run_risk_probe
 from douyin_capture.room_list import load_rooms_csv
+from douyin_capture.single_room import (
+    DEFAULT_SINGLE_ROOM_OUTPUT_DIR,
+    DEFAULT_SINGLE_ROOM_PROFILE_ROOT,
+    DEFAULT_SINGLE_ROOM_REPORT_PATH,
+    SINGLE_ROOM_BROWSER_CHANNEL,
+    SINGLE_ROOM_INTERVAL_SECONDS,
+    SINGLE_ROOM_ROUNDS,
+    SINGLE_ROOM_WAIT_SECONDS,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,6 +90,26 @@ def build_parser() -> argparse.ArgumentParser:
     risk_probe.add_argument(
         "--browser-channel",
         choices=["chrome", "msedge"],
+        help="Use an installed browser channel instead of bundled Chromium",
+    )
+
+    single_room = subparsers.add_parser(
+        "single-room",
+        help="Run the single-room 600-second, 3-round capture skeleton",
+    )
+    single_room.add_argument("--url", required=True)
+    single_room.add_argument("--account-id", required=True)
+    single_room.add_argument("--room-id", default="room-001")
+    single_room.add_argument("--output-dir", type=Path, default=DEFAULT_SINGLE_ROOM_OUTPUT_DIR)
+    single_room.add_argument("--profile-root", type=Path, default=DEFAULT_SINGLE_ROOM_PROFILE_ROOT)
+    single_room.add_argument("--report-path", type=Path, default=DEFAULT_SINGLE_ROOM_REPORT_PATH)
+    single_room.add_argument("--wait-seconds", type=float, default=SINGLE_ROOM_WAIT_SECONDS)
+    single_room.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
+    single_room.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
+    single_room.add_argument(
+        "--browser-channel",
+        choices=["chrome", "msedge"],
+        default=SINGLE_ROOM_BROWSER_CHANNEL,
         help="Use an installed browser channel instead of bundled Chromium",
     )
 
@@ -248,11 +277,41 @@ def main(argv: list[str] | None = None) -> int:
                 interval_seconds=args.interval_seconds,
                 report_path=args.report_path,
                 viewport=config.viewport,
+                sleep_fn=(lambda seconds: None) if args.dry_run else time.sleep,
                 progress_fn=_print_progress,
             )
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.failure_count == 0 else 1
+
+    if args.command == "single-room":
+        config = AppConfig.from_env()
+        browser_worker = (
+            DryRunBrowserWorker()
+            if args.dry_run
+            else PatchrightBrowserWorker(
+                args.profile_root,
+                viewport=config.viewport,
+                wait_after_load_seconds=args.wait_seconds,
+                headless=args.headless,
+                browser_channel=args.browser_channel,
+            )
+        )
+        result = run_risk_probe(
+            room_id=args.room_id,
+            url=args.url,
+            account_id=args.account_id,
+            output_dir=args.output_dir,
+            browser_worker=browser_worker,
+            rounds=SINGLE_ROOM_ROUNDS,
+            interval_seconds=SINGLE_ROOM_INTERVAL_SECONDS,
+            report_path=args.report_path,
+            viewport=config.viewport,
+            sleep_fn=(lambda seconds: None) if args.dry_run else time.sleep,
+            progress_fn=_print_progress,
+        )
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if result.failure_count == 0 else 1
 

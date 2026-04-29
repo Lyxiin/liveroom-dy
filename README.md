@@ -37,6 +37,18 @@ python -m douyin_capture.cli capture-csv --rooms-csv .\rooms.csv --account-id ac
 python -m douyin_capture.cli capture-csv --dry-run --rooms-csv .\rooms.example.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output
 ```
 
+## 单直播间 600s x 3 快速启动
+
+推荐先使用专用骨架入口，默认就是单个直播间每隔 `600s` 采集 `3` 轮：
+
+```powershell
+cd D:\initdemo
+.\scripts\login-single-room.cmd douyin-002-edge
+.\scripts\run-single-room.cmd "https://live.douyin.com/替换成直播间ID" douyin-002-edge room-001
+```
+
+输出目录为 `.\data\single-room\output`，报告为 `.\data\single-room\reports\single-room-report.md`。完整目录结构和干跑调试方式见 `docs/single-room-600x3-runbook.md`。
+
 风控摸底阶段优先执行 `.\scripts\risk-probe-single.cmd`，详细步骤见 `docs/risk-control/low-frequency-single-room-probe.md`。如果 PowerShell 出现 `>>`，先按 `Ctrl+C` 退出续行状态，再重新粘贴单行命令。
 
 单直播间低频摸底通过后，执行 `.\scripts\risk-probe-matrix.cmd` 进入同账号多直播间矩阵摸底。默认频率为 `300,180,120,60,30,20,10` 秒，默认 `wait_seconds=8`。

@@ -171,6 +171,84 @@ class CliInvocationTests(unittest.TestCase):
         self.assertIn("risk-probe round 1/1 success room_id=room-1", result.stderr)
         self.assertTrue(report_path.is_file())
 
+    def test_single_room_dry_run_uses_fixed_600x3_skeleton_from_repo_root(self) -> None:
+        output_dir = self._workspace_tmp("cli-single-room-output")
+        report_path = self._workspace_tmp("cli-single-room-report") / "single-room-report.md"
+        env = os.environ.copy()
+        env.pop("PYTHONPATH", None)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "douyin_capture.cli",
+                "single-room",
+                "--dry-run",
+                "--url",
+                "https://live.douyin.com/room-1",
+                "--room-id",
+                "room-1",
+                "--account-id",
+                "account-1",
+                "--output-dir",
+                str(output_dir),
+                "--report-path",
+                str(report_path),
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["phase"], "risk_probe")
+        self.assertEqual(payload["rounds"], 3)
+        self.assertEqual(payload["interval_seconds"], 600)
+        self.assertEqual(payload["success_count"], 3)
+        self.assertEqual(payload["failure_count"], 0)
+        self.assertEqual(payload["report_path"], str(report_path))
+        self.assertIn("risk-probe waiting 600 seconds before round 2/3", result.stderr)
+        self.assertTrue(report_path.is_file())
+
+    @unittest.skipUnless(os.name == "nt", "cmd wrapper is Windows-only")
+    def test_run_single_room_cmd_uses_defaults_and_env_paths(self) -> None:
+        output_dir = self._workspace_tmp("script-single-room-output")
+        profile_root = self._workspace_tmp("script-single-room-profiles")
+        report_path = self._workspace_tmp("script-single-room-report") / "single-room-report.md"
+        env = os.environ.copy()
+        env.pop("PYTHONPATH", None)
+        env["DOUYIN_CAPTURE_DRY_RUN"] = "1"
+        env["SINGLE_ROOM_OUTPUT_DIR"] = str(output_dir)
+        env["SINGLE_ROOM_PROFILE_ROOT"] = str(profile_root)
+        env["SINGLE_ROOM_REPORT_PATH"] = str(report_path)
+
+        result = subprocess.run(
+            [
+                "cmd.exe",
+                "/c",
+                "scripts\\run-single-room.cmd",
+                "https://live.douyin.com/room-1",
+                "account-1",
+                "room-1",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["rounds"], 3)
+        self.assertEqual(payload["interval_seconds"], 600)
+        self.assertEqual(payload["success_count"], 3)
+        self.assertEqual(payload["report_path"], str(report_path))
+        self.assertTrue(report_path.is_file())
+
     def test_risk_probe_matrix_dry_run_generates_report_from_repo_root(self) -> None:
         output_dir = self._workspace_tmp("cli-risk-matrix-output")
         report_path = self._workspace_tmp("cli-risk-matrix-report") / "matrix-report.md"
