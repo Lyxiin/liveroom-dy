@@ -4,7 +4,7 @@ setlocal
 if "%~2"=="" (
   echo Usage: scripts\run-single-room.cmd LIVE_URL ACCOUNT_ID [ROOM_ID]
   echo Example: scripts\run-single-room.cmd "https://live.douyin.com/732146168843" douyin-002-edge room-001
-  echo Defaults: interval=300 rounds=3 wait_seconds=random 8-10 browser_channel=msedge
+  echo Defaults: interval=200 rounds=3 wait_seconds=random 8-10 browser_channel=msedge
   exit /b 2
 )
 

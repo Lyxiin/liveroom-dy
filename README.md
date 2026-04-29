@@ -39,7 +39,7 @@ python -m douyin_capture.cli capture-csv --dry-run --rooms-csv .\rooms.example.c
 
 ## 单直播间采集快速启动
 
-推荐先使用专用骨架入口，默认按 `300s` 间隔采集 `3` 轮；每次截图前页面等待随机 `8~10s`：
+推荐先使用专用骨架入口，默认按 `200s` 间隔采集 `3` 轮；每次截图前页面等待随机 `8~10s`：
 
 ```powershell
 cd D:\initdemo
