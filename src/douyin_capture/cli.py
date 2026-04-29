@@ -15,6 +15,13 @@ from douyin_capture.browser_worker import (
 )
 from douyin_capture.capture import capture_rooms, capture_single_url
 from douyin_capture.config import AppConfig
+from douyin_capture.multi_room import (
+    DEFAULT_MULTI_ROOM_INTERVAL_SECONDS,
+    DEFAULT_MULTI_ROOM_OUTPUT_DIR,
+    DEFAULT_MULTI_ROOM_RELOAD_SECONDS,
+    DEFAULT_MULTI_ROOM_REPORT_DIR,
+    run_multi_room_scheduler,
+)
 from douyin_capture.risk_matrix import (
     DEFAULT_MATRIX_INTERVALS_SECONDS,
     DEFAULT_MATRIX_WAIT_SECONDS,
@@ -35,6 +42,7 @@ from douyin_capture.single_room import (
     random_page_wait_seconds,
     run_single_room_interval_ramp,
 )
+from douyin_capture.time_utils import now_shanghai
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -111,6 +119,29 @@ def build_parser() -> argparse.ArgumentParser:
     single_room.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
     single_room.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
     single_room.add_argument(
+        "--browser-channel",
+        choices=["chrome", "msedge"],
+        default=SINGLE_ROOM_BROWSER_CHANNEL,
+        help="Use an installed browser channel instead of bundled Chromium",
+    )
+
+    multi_room = subparsers.add_parser(
+        "multi-room",
+        help="Run hot-reload multi-room capture with independent room timers",
+    )
+    multi_room.add_argument("--rooms-csv", required=True, type=Path)
+    multi_room.add_argument("--account-id", required=True)
+    multi_room.add_argument("--output-dir", type=Path, default=DEFAULT_MULTI_ROOM_OUTPUT_DIR)
+    multi_room.add_argument("--profile-root", type=Path, default=DEFAULT_SINGLE_ROOM_PROFILE_ROOT)
+    multi_room.add_argument("--report-path", type=Path)
+    multi_room.add_argument("--reload-seconds", type=int, default=DEFAULT_MULTI_ROOM_RELOAD_SECONDS)
+    multi_room.add_argument("--default-interval-seconds", type=int, default=DEFAULT_MULTI_ROOM_INTERVAL_SECONDS)
+    multi_room.add_argument("--wait-min-seconds", type=int, default=SINGLE_ROOM_WAIT_MIN_SECONDS)
+    multi_room.add_argument("--wait-max-seconds", type=int, default=SINGLE_ROOM_WAIT_MAX_SECONDS)
+    multi_room.add_argument("--max-captures", type=int)
+    multi_room.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
+    multi_room.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
+    multi_room.add_argument(
         "--browser-channel",
         choices=["chrome", "msedge"],
         default=SINGLE_ROOM_BROWSER_CHANNEL,
@@ -327,6 +358,46 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
         return 0 if result.failure_count == 0 else 1
 
+    if args.command == "multi-room":
+        config = AppConfig.from_env()
+        browser_worker = (
+            DryRunBrowserWorker()
+            if args.dry_run
+            else PatchrightBrowserWorker(
+                args.profile_root,
+                viewport=config.viewport,
+                wait_after_load_seconds=lambda: random_page_wait_seconds(
+                    minimum=args.wait_min_seconds,
+                    maximum=args.wait_max_seconds,
+                ),
+                headless=args.headless,
+                browser_channel=args.browser_channel,
+            )
+        )
+        report_path = args.report_path or _default_multi_room_report_path()
+        try:
+            result = run_multi_room_scheduler(
+                rooms_csv=args.rooms_csv,
+                account_id=args.account_id,
+                output_dir=args.output_dir,
+                browser_worker=browser_worker,
+                default_interval_seconds=args.default_interval_seconds,
+                reload_seconds=args.reload_seconds,
+                max_captures=args.max_captures,
+                report_path=report_path,
+                viewport=config.viewport,
+                sleep_fn=time.sleep,
+                progress_fn=_print_progress,
+            )
+        except (BrowserLaunchError, PatchrightUnavailableError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if result.failure_count == 0 else 1
+
     if args.command == "risk-probe-matrix":
         config = AppConfig.from_env()
         output_dir = args.output_dir or config.capture_output_dir
@@ -401,6 +472,11 @@ def _parse_intervals(value: str) -> list[int]:
     if not intervals or any(interval <= 0 for interval in intervals):
         raise ValueError("intervals must be comma-separated positive integers")
     return intervals
+
+
+def _default_multi_room_report_path() -> Path:
+    stamp = now_shanghai().strftime("%Y%m%dT%H%M%S%z")
+    return DEFAULT_MULTI_ROOM_REPORT_DIR / f"multi-room-report-{stamp}.md"
 
 
 if __name__ == "__main__":

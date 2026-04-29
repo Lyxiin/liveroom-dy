@@ -35,7 +35,14 @@ python -m douyin_capture.cli risk-probe --url "https://live.douyin.com/room-1" -
 python -m douyin_capture.cli risk-probe-matrix --rooms-csv .\risk-probe-rooms.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output --intervals 300,180,120,60,30,20,10 --rounds-per-room-per-interval 2 --wait-seconds 8 --browser-channel msedge --report-path .\docs\risk-control\douyin-risk-control-matrix-report.md
 python -m douyin_capture.cli capture-csv --rooms-csv .\rooms.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output --wait-seconds 10 --browser-channel msedge
 python -m douyin_capture.cli capture-csv --dry-run --rooms-csv .\rooms.example.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output
+.\scripts\run-multi-room.cmd .\single-room-rooms.csv douyin-002-edge
 ```
+
+## Multi-room hot reload
+
+After the 50s single-room test passes, use `.\scripts\run-multi-room.cmd .\single-room-rooms.csv douyin-002-edge` for horizontal expansion. The old `run-single-room.cmd` remains available for rollback.
+
+Multi-room reports use timestamped filenames by default, and screenshots/JSON keep unique timestamp+UUID names, so previous run results are preserved. Edit `single-room-rooms.csv` while the process is running: add an `enabled=true` row to add a room, set `enabled=false` or remove a row to stop future captures for that room.
 
 ## 单直播间采集快速启动
 

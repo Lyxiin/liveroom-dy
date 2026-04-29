@@ -300,6 +300,110 @@ class CliInvocationTests(unittest.TestCase):
         self.assertEqual(payload["report_path"], str(report_path))
         self.assertTrue(report_path.is_file())
 
+    def test_multi_room_dry_run_hot_reload_entry_from_repo_root(self) -> None:
+        output_dir = self._workspace_tmp("cli-multi-room-output")
+        profile_root = self._workspace_tmp("cli-multi-room-profiles")
+        report_path = self._workspace_tmp("cli-multi-room-report") / "multi-room-report.md"
+        csv_path = self._workspace_tmp("cli-multi-room-input") / "rooms.csv"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "room_id,url,enabled,interval_seconds,notes",
+                    "room-a,https://live.douyin.com/a,true,,first",
+                    "room-b,https://live.douyin.com/b,true,50,second",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env.pop("PYTHONPATH", None)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "douyin_capture.cli",
+                "multi-room",
+                "--dry-run",
+                "--rooms-csv",
+                str(csv_path),
+                "--account-id",
+                "account-1",
+                "--output-dir",
+                str(output_dir),
+                "--profile-root",
+                str(profile_root),
+                "--report-path",
+                str(report_path),
+                "--max-captures",
+                "2",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["phase"], "multi_room_scheduler")
+        self.assertEqual(payload["active_room_ids"], ["room-a", "room-b"])
+        self.assertEqual(payload["default_interval_seconds"], 50)
+        self.assertEqual(payload["reload_seconds"], 5)
+        self.assertEqual(payload["success_count"], 2)
+        self.assertEqual(payload["failure_count"], 0)
+        self.assertEqual(payload["report_path"], str(report_path))
+        self.assertIn("multi-room config added room room-a", result.stderr)
+        self.assertTrue(report_path.is_file())
+
+    @unittest.skipUnless(os.name == "nt", "cmd wrapper is Windows-only")
+    def test_run_multi_room_cmd_uses_defaults_and_env_paths(self) -> None:
+        output_dir = self._workspace_tmp("script-multi-room-output")
+        profile_root = self._workspace_tmp("script-multi-room-profiles")
+        report_path = self._workspace_tmp("script-multi-room-report") / "multi-room-report.md"
+        csv_path = self._workspace_tmp("script-multi-room-input") / "rooms.csv"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "room_id,url,enabled,interval_seconds,notes",
+                    "room-a,https://live.douyin.com/a,true,,first",
+                    "room-b,https://live.douyin.com/b,true,,second",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env.pop("PYTHONPATH", None)
+        env["DOUYIN_CAPTURE_DRY_RUN"] = "1"
+        env["MULTI_ROOM_MAX_CAPTURES"] = "2"
+        env["MULTI_ROOM_OUTPUT_DIR"] = str(output_dir)
+        env["MULTI_ROOM_PROFILE_ROOT"] = str(profile_root)
+        env["MULTI_ROOM_REPORT_PATH"] = str(report_path)
+
+        result = subprocess.run(
+            [
+                "cmd.exe",
+                "/c",
+                "scripts\\run-multi-room.cmd",
+                str(csv_path),
+                "account-1",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["phase"], "multi_room_scheduler")
+        self.assertEqual(payload["active_room_ids"], ["room-a", "room-b"])
+        self.assertEqual(payload["success_count"], 2)
+        self.assertEqual(payload["report_path"], str(report_path))
+        self.assertTrue(report_path.is_file())
+
     def test_risk_probe_matrix_dry_run_generates_report_from_repo_root(self) -> None:
         output_dir = self._workspace_tmp("cli-risk-matrix-output")
         report_path = self._workspace_tmp("cli-risk-matrix-report") / "matrix-report.md"

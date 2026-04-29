@@ -1,0 +1,157 @@
+import shutil
+import sys
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from douyin_capture.browser_worker import BrowserCaptureResult
+from douyin_capture.multi_room import MultiRoomCaptureRoom, load_multi_room_csv, run_multi_room_scheduler
+
+
+class FakeBrowserWorker:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def capture_url(self, *, account_id: str, url: str, screenshot_path: Path) -> BrowserCaptureResult:
+        self.calls.append((account_id, url))
+        screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+        screenshot_path.write_bytes(b"png")
+        return BrowserCaptureResult(
+            final_url=url,
+            page_title="Fake Live Room",
+            screenshot_path=str(screenshot_path),
+        )
+
+
+class ManualClock:
+    def __init__(self) -> None:
+        self.current = datetime(2026, 4, 29, 11, 20, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+        self.sleeps: list[float] = []
+
+    def now(self) -> datetime:
+        return self.current
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.current = self.current + timedelta(seconds=seconds)
+
+
+class MultiRoomCsvTests(unittest.TestCase):
+    def test_load_multi_room_csv_filters_disabled_and_defaults_interval(self) -> None:
+        csv_path = self._workspace_tmp("multi-room-csv") / "rooms.csv"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "room_id,url,enabled,interval_seconds,notes",
+                    "room-a,https://live.douyin.com/a,true,,first",
+                    "room-b,https://live.douyin.com/b,false,50,disabled",
+                    "room-c,https://live.douyin.com/c,true,60,third",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        rooms = load_multi_room_csv(csv_path, default_interval_seconds=50)
+
+        self.assertEqual([room.room_id for room in rooms], ["room-a", "room-c"])
+        self.assertEqual([room.interval_seconds for room in rooms], [50, 60])
+        self.assertEqual(rooms[0].notes, "first")
+
+    def test_load_multi_room_csv_rejects_missing_room_id_or_url(self) -> None:
+        csv_path = self._workspace_tmp("multi-room-bad-csv") / "rooms.csv"
+        csv_path.write_text("room_id,url,enabled\nroom-a,,true\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "requires room_id and url"):
+            load_multi_room_csv(csv_path)
+
+    def _workspace_tmp(self, name: str) -> Path:
+        path = Path.cwd() / ".test-runtime" / name
+        if path.exists():
+            shutil.rmtree(path)
+        path.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        return path
+
+
+class MultiRoomSchedulerTests(unittest.TestCase):
+    def test_scheduler_hot_reloads_rooms_without_resetting_existing_timers(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-scheduler")
+        progress: list[str] = []
+        load_calls = 0
+
+        def load_rooms(_path: Path, *, default_interval_seconds: int) -> list[MultiRoomCaptureRoom]:
+            nonlocal load_calls
+            load_calls += 1
+            if load_calls == 1:
+                return [
+                    MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+                    MultiRoomCaptureRoom("room-b", "https://live.douyin.com/b", interval_seconds=50),
+                ]
+            return [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+                MultiRoomCaptureRoom("room-c", "https://live.douyin.com/c", interval_seconds=50),
+            ]
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=FakeBrowserWorker(),
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=4,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=load_rooms,
+            progress_fn=progress.append,
+        )
+
+        self.assertEqual([record.room_id for record in result.records], ["room-a", "room-b", "room-c", "room-a"])
+        self.assertEqual(result.active_room_ids, ["room-a", "room-c"])
+        self.assertEqual(result.success_count, 4)
+        self.assertEqual(result.failure_count, 0)
+        self.assertEqual(clock.current, datetime(2026, 4, 29, 11, 20, 50, tzinfo=ZoneInfo("Asia/Shanghai")))
+        self.assertIn("multi-room config added room room-c", progress)
+        self.assertIn("multi-room config removed room room-b", progress)
+        self.assertNotIn("multi-room room room-b capture started at 2026-04-29T11:20:50+08:00", progress)
+
+    def test_scheduler_writes_timestamped_report_without_overwriting_previous_result(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-report")
+        report_path = output_dir / "reports" / "multi-room-report.md"
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=FakeBrowserWorker(),
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=1,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=lambda _path, *, default_interval_seconds: [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=default_interval_seconds)
+            ],
+            report_path=report_path,
+        )
+
+        self.assertEqual(result.report_path, str(report_path))
+        self.assertTrue(report_path.is_file())
+        self.assertIn("room-a", report_path.read_text(encoding="utf-8"))
+
+    def _workspace_tmp(self, name: str) -> Path:
+        path = Path.cwd() / ".test-runtime" / name
+        if path.exists():
+            shutil.rmtree(path)
+        path.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        return path
+
+
+if __name__ == "__main__":
+    unittest.main()

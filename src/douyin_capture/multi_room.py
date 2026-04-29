@@ -1,0 +1,338 @@
+from __future__ import annotations
+
+import csv
+import time
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable
+
+from douyin_capture.capture import BatchCaptureFailure, BrowserWorker, SingleCaptureResult, capture_single_url
+from douyin_capture.room_list import parse_bool
+from douyin_capture.time_utils import now_shanghai
+
+DEFAULT_MULTI_ROOM_INTERVAL_SECONDS = 50
+DEFAULT_MULTI_ROOM_RELOAD_SECONDS = 5
+DEFAULT_MULTI_ROOM_OUTPUT_DIR = Path("data/single-room/output")
+DEFAULT_MULTI_ROOM_REPORT_DIR = Path("data/single-room/reports")
+
+
+@dataclass(frozen=True, slots=True)
+class MultiRoomCaptureRoom:
+    room_id: str
+    url: str
+    enabled: bool = True
+    interval_seconds: int = DEFAULT_MULTI_ROOM_INTERVAL_SECONDS
+    notes: str = ""
+
+    def to_dict(self) -> dict[str, str | int | bool]:
+        return {
+            "room_id": self.room_id,
+            "url": self.url,
+            "enabled": self.enabled,
+            "interval_seconds": self.interval_seconds,
+            "notes": self.notes,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MultiRoomSchedulerResult:
+    phase: str
+    account_id: str
+    rooms_csv: str
+    active_room_ids: list[str]
+    default_interval_seconds: int
+    reload_seconds: int
+    success_count: int
+    failure_count: int
+    config_reload_count: int
+    stop_reason: str | None
+    report_path: str | None
+    started_at: str
+    finished_at: str
+    records: list[SingleCaptureResult]
+    failures: list[BatchCaptureFailure]
+
+    def to_dict(self) -> dict:
+        return {
+            "phase": self.phase,
+            "account_id": self.account_id,
+            "rooms_csv": self.rooms_csv,
+            "active_room_ids": self.active_room_ids,
+            "default_interval_seconds": self.default_interval_seconds,
+            "reload_seconds": self.reload_seconds,
+            "success_count": self.success_count,
+            "failure_count": self.failure_count,
+            "config_reload_count": self.config_reload_count,
+            "stop_reason": self.stop_reason,
+            "report_path": self.report_path,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "records": [record.to_dict() for record in self.records],
+            "failures": [failure.to_dict() for failure in self.failures],
+        }
+
+
+@dataclass(slots=True)
+class _RoomScheduleState:
+    room: MultiRoomCaptureRoom
+    next_due_at: datetime
+
+
+def load_multi_room_csv(
+    path: str | Path,
+    *,
+    default_interval_seconds: int = DEFAULT_MULTI_ROOM_INTERVAL_SECONDS,
+) -> list[MultiRoomCaptureRoom]:
+    if default_interval_seconds < 1:
+        raise ValueError("default_interval_seconds must be at least 1")
+
+    rooms: list[MultiRoomCaptureRoom] = []
+    seen_room_ids: set[str] = set()
+    with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for line_number, row in enumerate(reader, start=2):
+            room_id = (row.get("room_id") or "").strip()
+            url = (row.get("url") or "").strip()
+            if not room_id or not url:
+                raise ValueError(f"multi-room csv line {line_number} requires room_id and url")
+            if room_id in seen_room_ids:
+                raise ValueError(f"multi-room csv line {line_number} duplicates room_id: {room_id}")
+            seen_room_ids.add(room_id)
+
+            enabled = parse_bool(row.get("enabled"), default=True)
+            if not enabled:
+                continue
+
+            interval_seconds = _parse_interval_seconds(row.get("interval_seconds"), default_interval_seconds)
+            rooms.append(
+                MultiRoomCaptureRoom(
+                    room_id=room_id,
+                    url=url,
+                    enabled=enabled,
+                    interval_seconds=interval_seconds,
+                    notes=(row.get("notes") or "").strip(),
+                )
+            )
+    return rooms
+
+
+def run_multi_room_scheduler(
+    *,
+    rooms_csv: Path,
+    account_id: str,
+    output_dir: Path,
+    browser_worker: BrowserWorker,
+    default_interval_seconds: int = DEFAULT_MULTI_ROOM_INTERVAL_SECONDS,
+    reload_seconds: int = DEFAULT_MULTI_ROOM_RELOAD_SECONDS,
+    max_captures: int | None = None,
+    report_path: Path | None = None,
+    now_fn: Callable[[], datetime] = now_shanghai,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    load_rooms_fn: Callable[[Path], list[MultiRoomCaptureRoom]] | None = None,
+    record_id_factory: Callable[[], str] | None = None,
+    viewport: tuple[int, int] = (1280, 720),
+    progress_fn: Callable[[str], None] | None = None,
+) -> MultiRoomSchedulerResult:
+    if default_interval_seconds < 1:
+        raise ValueError("default_interval_seconds must be at least 1")
+    if reload_seconds < 1:
+        raise ValueError("reload_seconds must be at least 1")
+    if max_captures is not None and max_captures < 1:
+        raise ValueError("max_captures must be at least 1")
+
+    rooms_csv = Path(rooms_csv)
+    loader = load_rooms_fn or load_multi_room_csv
+    started_at = now_fn()
+    _require_timezone(started_at, "started_at")
+
+    states: dict[str, _RoomScheduleState] = {}
+    records: list[SingleCaptureResult] = []
+    failures: list[BatchCaptureFailure] = []
+    config_reload_count = 0
+    next_reload_at: datetime | None = None
+    stop_reason: str | None = None
+
+    while max_captures is None or len(records) + len(failures) < max_captures:
+        now = now_fn()
+        _require_timezone(now, "now")
+
+        if next_reload_at is None or now >= next_reload_at:
+            rooms = loader(rooms_csv, default_interval_seconds=default_interval_seconds)
+            _apply_room_config(states, rooms, now, progress_fn)
+            config_reload_count += 1
+            next_reload_at = now + timedelta(seconds=reload_seconds)
+
+        due_states = [
+            state
+            for state in states.values()
+            if state.next_due_at <= now
+        ]
+        due_states.sort(key=lambda state: (state.next_due_at, state.room.room_id))
+
+        if due_states:
+            for state in due_states:
+                if max_captures is not None and len(records) + len(failures) >= max_captures:
+                    break
+                room = state.room
+                capture_started_at = now_fn()
+                _require_timezone(capture_started_at, "capture_started_at")
+                _emit_progress(progress_fn, f"multi-room room {room.room_id} capture started at {capture_started_at.isoformat()}")
+                try:
+                    record = capture_single_url(
+                        room_id=room.room_id,
+                        url=room.url,
+                        account_id=account_id,
+                        output_dir=output_dir,
+                        browser_worker=browser_worker,
+                        now_fn=now_fn,
+                        record_id_factory=record_id_factory,
+                        viewport=viewport,
+                    )
+                    records.append(record)
+                    _emit_progress(progress_fn, f"multi-room room {room.room_id} capture success")
+                except Exception as exc:
+                    failures.append(
+                        BatchCaptureFailure(
+                            room_id=room.room_id,
+                            url=room.url,
+                            error_code=exc.__class__.__name__,
+                            error_message=str(exc),
+                        )
+                    )
+                    _emit_progress(
+                        progress_fn,
+                        f"multi-room room {room.room_id} capture failure {exc.__class__.__name__}: {exc}",
+                    )
+                finished_at = now_fn()
+                _require_timezone(finished_at, "capture_finished_at")
+                if room.room_id in states:
+                    states[room.room_id].next_due_at = finished_at + timedelta(seconds=room.interval_seconds)
+            continue
+
+        sleep_for = _seconds_until_next_event(states, next_reload_at, now)
+        sleep_fn(sleep_for)
+
+    if max_captures is not None and len(records) + len(failures) >= max_captures:
+        stop_reason = "max_captures_reached"
+
+    finished_at = now_fn()
+    _require_timezone(finished_at, "finished_at")
+    result = MultiRoomSchedulerResult(
+        phase="multi_room_scheduler",
+        account_id=account_id,
+        rooms_csv=str(rooms_csv),
+        active_room_ids=sorted(states.keys()),
+        default_interval_seconds=default_interval_seconds,
+        reload_seconds=reload_seconds,
+        success_count=len(records),
+        failure_count=len(failures),
+        config_reload_count=config_reload_count,
+        stop_reason=stop_reason,
+        report_path=str(report_path) if report_path is not None else None,
+        started_at=started_at.isoformat(),
+        finished_at=finished_at.isoformat(),
+        records=records,
+        failures=failures,
+    )
+    if report_path is not None:
+        write_multi_room_report(result, Path(report_path))
+    return result
+
+
+def write_multi_room_report(result: MultiRoomSchedulerResult, report_path: Path) -> None:
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(render_multi_room_report(result), encoding="utf-8")
+
+
+def render_multi_room_report(result: MultiRoomSchedulerResult) -> str:
+    active_rooms = ", ".join(result.active_room_ids) or "none"
+    records_text = "\n".join(
+        f"- `{record.room_id}` {record.captured_at} `{record.local_path}` `{record.metadata_path}`"
+        for record in result.records
+    ) or "- none"
+    failures_text = "\n".join(
+        f"- `{failure.room_id}` {failure.error_code}: {failure.error_message}"
+        for failure in result.failures
+    ) or "- none"
+    return f"""# Multi-Room Capture Report
+
+## Run
+
+- Account: `{result.account_id}`
+- Rooms CSV: `{result.rooms_csv}`
+- Active rooms at finish: {active_rooms}
+- Default interval seconds: {result.default_interval_seconds}
+- Reload seconds: {result.reload_seconds}
+- Started at: {result.started_at}
+- Finished at: {result.finished_at}
+- Stop reason: {result.stop_reason or "none"}
+
+## Summary
+
+- Success count: {result.success_count}
+- Failure count: {result.failure_count}
+- Config reload count: {result.config_reload_count}
+
+## Records
+
+{records_text}
+
+## Failures
+
+{failures_text}
+"""
+
+
+def _apply_room_config(
+    states: dict[str, _RoomScheduleState],
+    rooms: list[MultiRoomCaptureRoom],
+    now: datetime,
+    progress_fn: Callable[[str], None] | None,
+) -> None:
+    next_rooms = {room.room_id: room for room in rooms}
+    for removed_room_id in sorted(set(states) - set(next_rooms)):
+        states.pop(removed_room_id)
+        _emit_progress(progress_fn, f"multi-room config removed room {removed_room_id}")
+
+    for room in rooms:
+        existing = states.get(room.room_id)
+        if existing is None:
+            states[room.room_id] = _RoomScheduleState(room=room, next_due_at=now)
+            _emit_progress(progress_fn, f"multi-room config added room {room.room_id}")
+        else:
+            existing.room = room
+
+
+def _seconds_until_next_event(
+    states: dict[str, _RoomScheduleState],
+    next_reload_at: datetime | None,
+    now: datetime,
+) -> float:
+    candidates = [state.next_due_at for state in states.values()]
+    if next_reload_at is not None:
+        candidates.append(next_reload_at)
+    if not candidates:
+        return float(DEFAULT_MULTI_ROOM_RELOAD_SECONDS)
+    next_event_at = min(candidates)
+    return max(0.0, (next_event_at - now).total_seconds())
+
+
+def _parse_interval_seconds(value: str | None, default: int) -> int:
+    if value is None or value.strip() == "":
+        interval_seconds = default
+    else:
+        interval_seconds = int(value.strip())
+    if interval_seconds < 1:
+        raise ValueError("interval_seconds must be at least 1")
+    return interval_seconds
+
+
+def _require_timezone(value: datetime, name: str) -> None:
+    if value.tzinfo is None:
+        raise ValueError(f"{name} must be timezone-aware")
+
+
+def _emit_progress(progress_fn: Callable[[str], None] | None, message: str) -> None:
+    if progress_fn is not None:
+        progress_fn(message)

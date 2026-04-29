@@ -1,0 +1,3 @@
+room_id,url,enabled,interval_seconds,notes
+room-001,https://live.douyin.com/replace-first-room,true,50,first live room
+room-002,https://live.douyin.com/replace-second-room,true,50,second live room

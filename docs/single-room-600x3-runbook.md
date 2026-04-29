@@ -83,6 +83,19 @@ $env:SINGLE_ROOM_WAIT_MIN_SECONDS = "8"
 $env:SINGLE_ROOM_WAIT_MAX_SECONDS = "10"
 ```
 
+## Multi-room hot reload
+
+After the single-room 50s run passes, use a CSV-driven multi-room scheduler:
+
+```powershell
+cd D:\initdemo
+.\scripts\run-multi-room.cmd .\single-room-rooms.csv douyin-002-edge
+```
+
+Start from `single-room-rooms.example.csv` and keep two enabled rows for the first horizontal expansion. While the process is running, edit the CSV: add an `enabled=true` row to add a room, or set `enabled=false` / remove a row to stop future captures for that room.
+
+The old `.\scripts\run-single-room.cmd` path remains available. Multi-room reports are timestamped by default, and screenshot/metadata files keep timestamp+UUID names, so earlier run results are not overwritten.
+
 ## 异常处理
 
 - 如果截图显示“服务器开小差了”、直播已结束或扫码登录页，本轮不会写成功 JSON。
