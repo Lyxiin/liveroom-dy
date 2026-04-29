@@ -37,9 +37,9 @@ python -m douyin_capture.cli capture-csv --rooms-csv .\rooms.csv --account-id ac
 python -m douyin_capture.cli capture-csv --dry-run --rooms-csv .\rooms.example.csv --account-id account-1 --profile-root .\data\profiles --output-dir .\data\output
 ```
 
-## 单直播间递进采集快速启动
+## 单直播间采集快速启动
 
-推荐先使用专用骨架入口，默认按 `400s` 间隔采集 `3` 轮；每次截图前页面等待随机 `8~10s`：
+推荐先使用专用骨架入口，默认按 `300s` 间隔采集 `3` 轮；每次截图前页面等待随机 `8~10s`：
 
 ```powershell
 cd D:\initdemo
