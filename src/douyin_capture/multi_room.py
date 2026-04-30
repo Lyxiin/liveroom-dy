@@ -17,6 +17,7 @@ DEFAULT_MULTI_ROOM_WAIT_MIN_SECONDS = 8
 DEFAULT_MULTI_ROOM_WAIT_MAX_SECONDS = 10
 DEFAULT_MULTI_ROOM_OUTPUT_DIR = Path("data/single-room/output")
 DEFAULT_MULTI_ROOM_REPORT_DIR = Path("data/single-room/reports")
+DEFAULT_MULTI_ROOM_ABNORMAL_RULES_CSV = Path("multi-room-abnormal-rules.csv")
 SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS = frozenset(
     {
         "abnormal_page",
@@ -389,6 +390,10 @@ def run_multi_room_scheduler(
             _apply_room_config(states, rooms, now, progress_fn)
             if abnormal_rules_csv is not None:
                 current_abnormal_rules = abnormal_rules_loader(abnormal_rules_csv)
+                _emit_progress(
+                    progress_fn,
+                    f"multi-room abnormal rules loaded path={abnormal_rules_csv}",
+                )
             config_reload_count += 1
             next_reload_at = now + timedelta(seconds=reload_seconds)
 
@@ -437,6 +442,12 @@ def run_multi_room_scheduler(
                     failure_screenshot_path = getattr(exc, "screenshot_path", None)
                     failure_metadata_path = getattr(exc, "metadata_path", None)
                     abnormal_rule = select_multi_room_abnormal_rule(failure_stop_reason, rule_snapshot)
+                    _emit_progress(
+                        progress_fn,
+                        "multi-room abnormal action "
+                        f"room={room.room_id} reason={failure_stop_reason} "
+                        f"record={abnormal_rule.record} pause={abnormal_rule.pause} notify={abnormal_rule.notify}",
+                    )
                     failure = BatchCaptureFailure(
                         room_id=room.room_id,
                         url=room.url,
@@ -477,6 +488,11 @@ def run_multi_room_scheduler(
                             _emit_progress(progress_fn, f"multi-room abnormal alert failed {alert_error}")
                     else:
                         alert_sent_for_event = False
+                        if abnormal_rule.notify:
+                            _emit_progress(
+                                progress_fn,
+                                "multi-room notify requested but ntfy alert target is not configured",
+                            )
                     if abnormal_rule.pause:
                         paused_at = now_fn()
                         _require_timezone(paused_at, "paused_at")

@@ -68,13 +68,15 @@ $env:MULTI_ROOM_PAUSE_STOP_REASONS = "login_required,blocked_or_verification,abn
 
 If a configured stop reason is captured, the scheduler pauses all rooms, writes pause details to JSON/report, and sends the ntfy notification. It does not try to solve or bypass verification. By default, "直播已结束" and "服务器开小差了" are not configured pause reasons, so the scheduler records them as failures and continues with the next room/round.
 
-For manual control per abnormal condition, copy `multi-room-abnormal-rules.example.csv` to `multi-room-abnormal-rules.csv` and set:
+For manual control per abnormal condition, copy `multi-room-abnormal-rules.example.csv` to `multi-room-abnormal-rules.csv`. The `multi-room` command now auto-loads `.\multi-room-abnormal-rules.csv` from the current working directory when it exists. You can also set an explicit path:
 
 ```powershell
 $env:MULTI_ROOM_ABNORMAL_RULES_CSV = ".\multi-room-abnormal-rules.csv"
 ```
 
 Edit that CSV while the scheduler is running. `record=false` suppresses scheduler result/report entries plus OSS/PostgreSQL writes for that abnormal capture, but the local abnormal screenshot and metadata JSON are still kept for debugging. `pause=true` stops all rooms, and `notify=true` sends ntfy even when `pause=false`.
+
+The run log prints `multi-room abnormal rules loaded ...` and `multi-room abnormal action ...` so you can verify the exact rule that was applied. If a rule has `notify=true` but no ntfy URL is configured, the log prints that the alert target is missing.
 
 ## PostgreSQL and OSS persistence
 

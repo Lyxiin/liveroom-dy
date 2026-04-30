@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -306,6 +307,7 @@ class CliInvocationTests(unittest.TestCase):
         profile_root = self._workspace_tmp("cli-multi-room-profiles")
         report_path = self._workspace_tmp("cli-multi-room-report") / "multi-room-report.md"
         csv_path = self._workspace_tmp("cli-multi-room-input") / "rooms.csv"
+        rules_path = self._workspace_tmp("cli-multi-room-rules") / "abnormal-rules.csv"
         csv_path.write_text(
             "\n".join(
                 [
@@ -316,8 +318,18 @@ class CliInvocationTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        rules_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled,notes",
+                    "server_error,true,false,false,true,keep running",
+                ]
+            ),
+            encoding="utf-8",
+        )
         env = os.environ.copy()
         env.pop("PYTHONPATH", None)
+        env["MULTI_ROOM_ABNORMAL_RULES_CSV"] = str(rules_path)
 
         result = subprocess.run(
             [
@@ -453,27 +465,29 @@ class CliInvocationTests(unittest.TestCase):
 
                 return BrowserCaptureResult(final_url=url, page_title="Fake Live", screenshot_path=str(screenshot_path))
 
-        with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
-            with patch("sys.stdout"):
-                exit_code = main(
-                    [
-                        "multi-room",
-                        "--rooms-csv",
-                        str(csv_path),
-                        "--account-id",
-                        "account-1",
-                        "--output-dir",
-                        str(output_dir),
-                        "--report-path",
-                        str(output_dir / "multi-room-report.md"),
-                        "--max-captures",
-                        "2",
-                        "--wait-min-seconds",
-                        "8",
-                        "--wait-max-seconds",
-                        "8",
-                    ]
-                )
+        with self._without_default_abnormal_rules_csv():
+            with patch.dict(os.environ, {}, clear=True):
+                with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
+                    with patch("sys.stdout"):
+                        exit_code = main(
+                            [
+                                "multi-room",
+                                "--rooms-csv",
+                                str(csv_path),
+                                "--account-id",
+                                "account-1",
+                                "--output-dir",
+                                str(output_dir),
+                                "--report-path",
+                                str(output_dir / "multi-room-report.md"),
+                                "--max-captures",
+                                "2",
+                                "--wait-min-seconds",
+                                "8",
+                                "--wait-max-seconds",
+                                "8",
+                            ]
+                        )
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(wait_values, [2, 4])
@@ -516,25 +530,30 @@ class CliInvocationTests(unittest.TestCase):
             def send_text(self, title: str, message: str) -> None:
                 sent_messages.append((title, message))
 
-        with patch.dict(os.environ, {"MULTI_ROOM_PAUSE_NTFY_URL": "https://ntfy.sh/private-topic"}):
-            with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
-                with patch("douyin_capture.cli.NtfyAlertClient", FakeNtfyClient):
-                    with patch("sys.stdout") as stdout:
-                        exit_code = main(
-                            [
-                                "multi-room",
-                                "--rooms-csv",
-                                str(csv_path),
-                                "--account-id",
-                                "account-1",
-                                "--output-dir",
-                                str(output_dir),
-                                "--report-path",
-                                str(output_dir / "multi-room-report.md"),
-                                "--max-captures",
-                                "2",
-                            ]
-                        )
+        with self._without_default_abnormal_rules_csv():
+            with patch.dict(
+                os.environ,
+                {"MULTI_ROOM_PAUSE_NTFY_URL": "https://ntfy.sh/private-topic"},
+                clear=True,
+            ):
+                with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
+                    with patch("douyin_capture.cli.NtfyAlertClient", FakeNtfyClient):
+                        with patch("sys.stdout") as stdout:
+                            exit_code = main(
+                                [
+                                    "multi-room",
+                                    "--rooms-csv",
+                                    str(csv_path),
+                                    "--account-id",
+                                    "account-1",
+                                    "--output-dir",
+                                    str(output_dir),
+                                    "--report-path",
+                                    str(output_dir / "multi-room-report.md"),
+                                    "--max-captures",
+                                    "2",
+                                ]
+                            )
 
         self.assertEqual(exit_code, 1)
         payload = json.loads("".join(call.args[0] for call in stdout.write.call_args_list))
@@ -549,12 +568,22 @@ class CliInvocationTests(unittest.TestCase):
     def test_multi_room_sends_ntfy_for_configured_live_ended_pause(self) -> None:
         output_dir = self._workspace_tmp("multi-room-live-ended-pause-output")
         csv_path = self._workspace_tmp("multi-room-live-ended-pause-input") / "rooms.csv"
+        rules_path = self._workspace_tmp("multi-room-live-ended-pause-rules") / "rules.csv"
         csv_path.write_text(
             "\n".join(
                 [
                     "room_id,url,enabled,interval_seconds,notes",
                     "room-a,https://live.douyin.com/a,true,50,first",
                     "room-b,https://live.douyin.com/b,true,50,second",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        rules_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled,notes",
+                    "live_ended,true,true,true,true,pause and notify",
                 ]
             ),
             encoding="utf-8",
@@ -589,6 +618,7 @@ class CliInvocationTests(unittest.TestCase):
             {
                 "MULTI_ROOM_PAUSE_NTFY_URL": "https://ntfy.sh/private-topic",
                 "MULTI_ROOM_PAUSE_STOP_REASONS": "live_ended",
+                "MULTI_ROOM_ABNORMAL_RULES_CSV": str(rules_path),
             },
         ):
             with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
@@ -766,6 +796,73 @@ class CliInvocationTests(unittest.TestCase):
         self.assertTrue(payload["paused"])
         self.assertEqual(payload["failure_count"], 0)
         self.assertEqual(payload["ignored_failure_count"], 1)
+
+    def test_multi_room_auto_loads_default_abnormal_rules_csv_from_working_directory(self) -> None:
+        workspace = self._workspace_tmp("multi-room-default-rules-cwd")
+        csv_path = workspace / "rooms.csv"
+        rules_path = workspace / "multi-room-abnormal-rules.csv"
+        output_dir = workspace / "output"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "room_id,url,enabled,interval_seconds,notes",
+                    "room-a,https://live.douyin.com/a,true,50,first",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        rules_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled,notes",
+                    "live_ended,true,true,false,true,pause from default cwd file",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        live_ended_marker = next(
+            marker for marker, reason in ABNORMAL_CAPTURE_MARKER_REASONS if reason == "live_ended"
+        )
+
+        class FakeWorker:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def capture_url(self, *, account_id: str, url: str, screenshot_path: Path):
+                screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+                screenshot_path.write_bytes(b"ended")
+                return BrowserCaptureResult(
+                    final_url=url,
+                    page_title="Fake Live Room",
+                    screenshot_path=str(screenshot_path),
+                    page_text_excerpt=live_ended_marker,
+                )
+
+        with self._pushd(workspace):
+            with patch.dict(os.environ, {}, clear=True):
+                with patch("douyin_capture.cli.PatchrightBrowserWorker", FakeWorker):
+                    with patch("sys.stdout") as stdout:
+                        exit_code = main(
+                            [
+                                "multi-room",
+                                "--rooms-csv",
+                                str(csv_path),
+                                "--account-id",
+                                "account-1",
+                                "--output-dir",
+                                str(output_dir),
+                                "--report-path",
+                                str(workspace / "report.md"),
+                                "--max-captures",
+                                "1",
+                            ]
+                        )
+
+        self.assertEqual(exit_code, 1)
+        payload = json.loads("".join(call.args[0] for call in stdout.write.call_args_list))
+        self.assertTrue(payload["paused"])
+        self.assertEqual(payload["pause_reason"], "live_ended")
+        self.assertEqual(payload["abnormal_rules"][0]["stop_reason"], "live_ended")
 
     def test_risk_probe_matrix_dry_run_generates_report_from_repo_root(self) -> None:
         output_dir = self._workspace_tmp("cli-risk-matrix-output")
@@ -984,6 +1081,21 @@ class CliInvocationTests(unittest.TestCase):
         path.mkdir(parents=True)
         self.addCleanup(shutil.rmtree, path, ignore_errors=True)
         return path
+
+    @contextmanager
+    def _pushd(self, path: Path):
+        original = Path.cwd()
+        os.chdir(path)
+        try:
+            yield
+        finally:
+            os.chdir(original)
+
+    @contextmanager
+    def _without_default_abnormal_rules_csv(self):
+        workspace = self._workspace_tmp("without-default-abnormal-rules-cwd")
+        with self._pushd(workspace):
+            yield
 
 
 if __name__ == "__main__":

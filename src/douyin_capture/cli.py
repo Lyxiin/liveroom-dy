@@ -17,6 +17,7 @@ from douyin_capture.capture import capture_rooms, capture_single_url
 from douyin_capture.config import AppConfig
 from douyin_capture.multi_room import (
     DEFAULT_MULTI_ROOM_INTERVAL_SECONDS,
+    DEFAULT_MULTI_ROOM_ABNORMAL_RULES_CSV,
     DEFAULT_MULTI_ROOM_OUTPUT_DIR,
     DEFAULT_MULTI_ROOM_RELOAD_SECONDS,
     DEFAULT_MULTI_ROOM_REPORT_DIR,
@@ -405,6 +406,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         report_path = args.report_path or _default_multi_room_report_path()
+        abnormal_rules_csv = (
+            args.abnormal_rules_csv
+            or config.multi_room_abnormal_rules_csv
+            or _default_multi_room_abnormal_rules_csv()
+        )
         try:
             pause_stop_reasons = parse_multi_room_pause_stop_reasons(
                 args.pause_stop_reasons or config.multi_room_pause_stop_reasons
@@ -426,7 +432,7 @@ def main(argv: list[str] | None = None) -> int:
                 before_capture_fn=wait_controller.use_room,
                 pause_stop_reasons=pause_stop_reasons,
                 pause_alert_fn=pause_alert_fn,
-                abnormal_rules_csv=args.abnormal_rules_csv or config.multi_room_abnormal_rules_csv,
+                abnormal_rules_csv=abnormal_rules_csv,
                 oss_storage=oss_storage,
                 capture_record_writer=capture_record_writer,
             )
@@ -583,6 +589,10 @@ def _default_oss_public_base_url(endpoint: str, bucket_name: str) -> str:
 def _default_multi_room_report_path() -> Path:
     stamp = now_shanghai().strftime("%Y%m%dT%H%M%S%z")
     return DEFAULT_MULTI_ROOM_REPORT_DIR / f"multi-room-report-{stamp}.md"
+
+
+def _default_multi_room_abnormal_rules_csv() -> Path | None:
+    return DEFAULT_MULTI_ROOM_ABNORMAL_RULES_CSV if DEFAULT_MULTI_ROOM_ABNORMAL_RULES_CSV.is_file() else None
 
 
 if __name__ == "__main__":

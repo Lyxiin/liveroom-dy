@@ -476,6 +476,44 @@ class MultiRoomSchedulerTests(unittest.TestCase):
         self.assertEqual(alert_events[0].stop_reason, "live_ended")
         self.assertIn("detected", alert_events[0].alert_message())
 
+    def test_scheduler_logs_loaded_rules_and_missing_notify_target(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-rules-diagnostics")
+        rules_path = output_dir / "abnormal-rules.csv"
+        rules_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled,notes",
+                    "live_ended,true,false,true,true,notify without configured target",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        live_ended_marker = self._marker_for_reason("live_ended")
+        worker = FakeBrowserWorker(page_text_by_call={1: live_ended_marker})
+        progress: list[str] = []
+
+        run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=worker,
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=1,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=lambda _path, *, default_interval_seconds: [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+            ],
+            abnormal_rules_csv=rules_path,
+            progress_fn=progress.append,
+        )
+
+        self.assertTrue(any("abnormal rules loaded" in line for line in progress))
+        self.assertTrue(any("reason=live_ended record=True pause=False notify=True" in line for line in progress))
+        self.assertTrue(any("notify requested but ntfy alert target is not configured" in line for line in progress))
+
     def test_scheduler_pause_notify_failure_records_alert_error_without_sent_flag(self) -> None:
         clock = ManualClock()
         output_dir = self._workspace_tmp("multi-room-pause-alert-error")
