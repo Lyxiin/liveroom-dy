@@ -22,6 +22,7 @@ data/
 .test-runtime/
 tmp*/
 write_probe.txt
+multi-room-abnormal-rules.csv
 *.log
 
 # Browser/account state

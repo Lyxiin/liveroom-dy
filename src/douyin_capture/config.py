@@ -17,6 +17,7 @@ class AppConfig:
     feishu_webhook_url: str | None
     multi_room_pause_ntfy_url: str | None
     multi_room_pause_stop_reasons: str | None
+    multi_room_abnormal_rules_csv: Path | None
     capture_output_dir: Path
     browser_profile_root: Path
     timezone: str
@@ -49,6 +50,11 @@ class AppConfig:
             feishu_webhook_url=source.get("FEISHU_WEBHOOK_URL"),
             multi_room_pause_ntfy_url=source.get("MULTI_ROOM_PAUSE_NTFY_URL"),
             multi_room_pause_stop_reasons=source.get("MULTI_ROOM_PAUSE_STOP_REASONS"),
+            multi_room_abnormal_rules_csv=(
+                Path(source["MULTI_ROOM_ABNORMAL_RULES_CSV"])
+                if source.get("MULTI_ROOM_ABNORMAL_RULES_CSV")
+                else None
+            ),
             capture_output_dir=Path(source.get("CAPTURE_OUTPUT_DIR", "data/output")),
             browser_profile_root=Path(source.get("BROWSER_PROFILE_ROOT", "data/profiles")),
             timezone=source.get("TZ", "Asia/Shanghai"),

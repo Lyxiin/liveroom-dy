@@ -1,0 +1,7 @@
+stop_reason,record,pause,notify,enabled,notes
+login_required,true,true,true,true,need manual login
+blocked_or_verification,true,true,true,true,captcha or verification
+abnormal_page,true,true,true,true,abnormal popup or page
+manual_review_required,true,true,true,true,manual review needed
+server_error,true,false,false,true,server page; keep running
+live_ended,true,false,false,true,live room ended; keep running

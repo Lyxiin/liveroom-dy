@@ -8,13 +8,15 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from douyin_capture.browser_worker import BrowserCaptureResult
-from douyin_capture.capture import InvalidCaptureContentError
+from douyin_capture.capture import ABNORMAL_CAPTURE_MARKER_REASONS, InvalidCaptureContentError
 from douyin_capture.multi_room import (
     DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS,
     MultiRoomCaptureRoom,
+    load_multi_room_abnormal_rules_csv,
     load_multi_room_csv,
     parse_multi_room_pause_stop_reasons,
     run_multi_room_scheduler,
+    select_multi_room_abnormal_rule,
 )
 
 
@@ -90,6 +92,61 @@ class MultiRoomCsvTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "requires room_id and url"):
             load_multi_room_csv(csv_path)
+
+    def test_load_multi_room_abnormal_rules_csv_reads_actions_and_disabled_rows(self) -> None:
+        csv_path = self._workspace_tmp("multi-room-abnormal-rules") / "rules.csv"
+        csv_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled,notes",
+                    "blocked_or_verification,false,true,true,true,notify and pause but do not record",
+                    "server_error,true,false,false,false,disabled row",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        rules = load_multi_room_abnormal_rules_csv(csv_path)
+
+        blocked_rule = rules["blocked_or_verification"]
+        self.assertFalse(blocked_rule.record)
+        self.assertTrue(blocked_rule.pause)
+        self.assertTrue(blocked_rule.notify)
+        self.assertEqual(blocked_rule.notes, "notify and pause but do not record")
+        self.assertNotIn("server_error", rules)
+
+        fallback_rule = select_multi_room_abnormal_rule("server_error", rules)
+        self.assertTrue(fallback_rule.record)
+        self.assertFalse(fallback_rule.pause)
+        self.assertFalse(fallback_rule.notify)
+
+    def test_load_multi_room_abnormal_rules_csv_rejects_duplicate_and_unsupported_reasons(self) -> None:
+        duplicate_path = self._workspace_tmp("multi-room-abnormal-rules-duplicate") / "rules.csv"
+        duplicate_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled",
+                    "live_ended,true,false,false,true",
+                    "live_ended,false,false,false,true",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "duplicates stop_reason"):
+            load_multi_room_abnormal_rules_csv(duplicate_path)
+
+        unsupported_path = self._workspace_tmp("multi-room-abnormal-rules-unsupported") / "rules.csv"
+        unsupported_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled",
+                    "not_a_reason,true,false,false,true",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "unsupported abnormal stop reason"):
+            load_multi_room_abnormal_rules_csv(unsupported_path)
 
     def _workspace_tmp(self, name: str) -> Path:
         path = Path.cwd() / ".test-runtime" / name
@@ -327,6 +384,139 @@ class MultiRoomSchedulerTests(unittest.TestCase):
         self.assertTrue(result.pause_alert_sent)
         self.assertTrue(Path(result.failures[0].metadata_path).is_file())
 
+    def test_scheduler_rule_record_false_suppresses_result_db_and_oss_but_keeps_local_files(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-record-false")
+        rules_path = output_dir / "abnormal-rules.csv"
+        rules_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled,notes",
+                    "blocked_or_verification,false,false,false,true,keep local only",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        blocked_marker = self._marker_for_reason("blocked_or_verification")
+        worker = FakeBrowserWorker(page_text_by_call={1: blocked_marker})
+        oss_uploads = []
+        db_records = []
+
+        class FakeOssStorage:
+            def upload(self, metadata, screenshot_bytes: bytes) -> object:
+                oss_uploads.append((metadata.record_id, screenshot_bytes))
+                return object()
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=worker,
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=1,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=lambda _path, *, default_interval_seconds: [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+            ],
+            abnormal_rules_csv=rules_path,
+            oss_storage=FakeOssStorage(),
+            capture_record_writer=db_records.append,
+        )
+
+        self.assertFalse(result.paused)
+        self.assertEqual(result.success_count, 0)
+        self.assertEqual(result.failure_count, 0)
+        self.assertEqual(result.ignored_failure_count, 1)
+        self.assertEqual(oss_uploads, [])
+        self.assertEqual(db_records, [])
+        self.assertTrue(list(output_dir.rglob("*.png")))
+        self.assertTrue(list(output_dir.rglob("*.json")))
+
+    def test_scheduler_rule_can_notify_without_pausing(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-notify-without-pause")
+        rules_path = output_dir / "abnormal-rules.csv"
+        rules_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled,notes",
+                    "live_ended,true,false,true,true,notify only",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        live_ended_marker = self._marker_for_reason("live_ended")
+        worker = FakeBrowserWorker(page_text_by_call={1: live_ended_marker})
+        alert_events = []
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=worker,
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=1,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=lambda _path, *, default_interval_seconds: [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+            ],
+            abnormal_rules_csv=rules_path,
+            pause_alert_fn=alert_events.append,
+        )
+
+        self.assertFalse(result.paused)
+        self.assertEqual(result.stop_reason, "max_captures_reached")
+        self.assertEqual(result.failure_count, 1)
+        self.assertEqual(result.abnormal_alert_sent_count, 1)
+        self.assertEqual(len(alert_events), 1)
+        self.assertEqual(alert_events[0].stop_reason, "live_ended")
+        self.assertIn("detected", alert_events[0].alert_message())
+
+    def test_scheduler_pause_notify_failure_records_alert_error_without_sent_flag(self) -> None:
+        clock = ManualClock()
+        output_dir = self._workspace_tmp("multi-room-pause-alert-error")
+        rules_path = output_dir / "abnormal-rules.csv"
+        rules_path.write_text(
+            "\n".join(
+                [
+                    "stop_reason,record,pause,notify,enabled,notes",
+                    "blocked_or_verification,true,true,true,true,notify and pause",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        blocked_marker = self._marker_for_reason("blocked_or_verification")
+        worker = FakeBrowserWorker(page_text_by_call={1: blocked_marker})
+
+        def failing_alert(_event) -> None:
+            raise RuntimeError("ntfy unavailable")
+
+        result = run_multi_room_scheduler(
+            rooms_csv=Path("rooms.csv"),
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=worker,
+            default_interval_seconds=50,
+            reload_seconds=5,
+            max_captures=1,
+            now_fn=clock.now,
+            sleep_fn=clock.sleep,
+            load_rooms_fn=lambda _path, *, default_interval_seconds: [
+                MultiRoomCaptureRoom("room-a", "https://live.douyin.com/a", interval_seconds=50),
+            ],
+            abnormal_rules_csv=rules_path,
+            pause_alert_fn=failing_alert,
+        )
+
+        self.assertTrue(result.paused)
+        self.assertFalse(result.pause_alert_sent)
+        self.assertIn("RuntimeError: ntfy unavailable", result.abnormal_alert_errors)
+        self.assertEqual(result.pause_alert_error, "RuntimeError: ntfy unavailable")
+
     def test_parse_multi_room_pause_stop_reasons_supports_none_and_all(self) -> None:
         self.assertEqual(parse_multi_room_pause_stop_reasons(None), DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS)
         self.assertEqual(parse_multi_room_pause_stop_reasons("none"), frozenset())
@@ -370,6 +560,12 @@ class MultiRoomSchedulerTests(unittest.TestCase):
         path.mkdir(parents=True)
         self.addCleanup(shutil.rmtree, path, ignore_errors=True)
         return path
+
+    def _marker_for_reason(self, reason: str) -> str:
+        for marker, marker_reason in ABNORMAL_CAPTURE_MARKER_REASONS:
+            if marker_reason == reason:
+                return marker
+        raise AssertionError(f"missing marker for {reason}")
 
 
 if __name__ == "__main__":

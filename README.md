@@ -68,6 +68,14 @@ $env:MULTI_ROOM_PAUSE_STOP_REASONS = "login_required,blocked_or_verification,abn
 
 If a configured stop reason is captured, the scheduler pauses all rooms, writes pause details to JSON/report, and sends the ntfy notification. It does not try to solve or bypass verification. By default, "直播已结束" and "服务器开小差了" are not configured pause reasons, so the scheduler records them as failures and continues with the next room/round.
 
+For manual control per abnormal condition, copy `multi-room-abnormal-rules.example.csv` to `multi-room-abnormal-rules.csv` and set:
+
+```powershell
+$env:MULTI_ROOM_ABNORMAL_RULES_CSV = ".\multi-room-abnormal-rules.csv"
+```
+
+Edit that CSV while the scheduler is running. `record=false` suppresses scheduler result/report entries plus OSS/PostgreSQL writes for that abnormal capture, but the local abnormal screenshot and metadata JSON are still kept for debugging. `pause=true` stops all rooms, and `notify=true` sends ntfy even when `pause=false`.
+
 ## PostgreSQL and OSS persistence
 
 Set these environment variables before running `capture-url` or `multi-room` when screenshots should be uploaded to OSS and written to PostgreSQL in real time:
@@ -81,6 +89,7 @@ $env:OSS_ACCESS_KEY_SECRET = "your-access-key-secret"
 $env:OSS_PUBLIC_BASE_URL = "https://lexsystem-raw.oss-cn-beijing.aliyuncs.com"
 $env:MULTI_ROOM_PAUSE_NTFY_URL = "https://ntfy.sh/your-private-topic"
 $env:MULTI_ROOM_PAUSE_STOP_REASONS = "login_required,blocked_or_verification,abnormal_page"
+$env:MULTI_ROOM_ABNORMAL_RULES_CSV = ".\multi-room-abnormal-rules.csv"
 ```
 
 Each capture writes a row to `live_room_capture_records` with `platform`, room URL, optional room name, capture timestamp, status, local path, OSS bucket/key/URL, checksum, screenshot size, final URL, title, and error fields. The Alembic-style migration template is at `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; copy it into `LexAgent/Backend` (`/mnt/cpfs1/backend` on ECS), adjust `down_revision` to the backend's current Alembic head, then run `alembic upgrade head`.

@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 from douyin_capture.capture import BatchCaptureFailure, BrowserWorker, SingleCaptureResult, capture_single_url
 from douyin_capture.room_list import parse_bool
@@ -35,6 +35,24 @@ DEFAULT_MULTI_ROOM_PAUSE_STOP_REASONS = frozenset(
         "manual_review_required",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class MultiRoomAbnormalRule:
+    stop_reason: str
+    record: bool = True
+    pause: bool = False
+    notify: bool = False
+    notes: str = ""
+
+    def to_dict(self) -> dict[str, str | bool]:
+        return {
+            "stop_reason": self.stop_reason,
+            "record": self.record,
+            "pause": self.pause,
+            "notify": self.notify,
+            "notes": self.notes,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +89,7 @@ class MultiRoomPauseEvent:
     error_message: str
     paused_at: str
     screenshot_path: str | None = None
+    action: str = "paused"
 
     def to_dict(self) -> dict[str, str | None]:
         return {
@@ -82,12 +101,23 @@ class MultiRoomPauseEvent:
             "error_message": self.error_message,
             "paused_at": self.paused_at,
             "screenshot_path": self.screenshot_path,
+            "action": self.action,
         }
+
+    def alert_title(self) -> str:
+        if self.action == "paused":
+            return "Douyin capture paused"
+        return "Douyin capture abnormal"
 
     def alert_message(self) -> str:
         screenshot_line = f"\nScreenshot: {self.screenshot_path}" if self.screenshot_path else ""
+        lead = (
+            "Douyin capture paused for manual review."
+            if self.action == "paused"
+            else "Douyin capture abnormal condition detected."
+        )
         return (
-            "Douyin capture paused for manual review.\n"
+            f"{lead}\n"
             f"Account: {self.account_id}\n"
             f"Room: {self.room_id}\n"
             f"Reason: {self.stop_reason}\n"
@@ -119,6 +149,10 @@ class MultiRoomSchedulerResult:
     pause_screenshot_path: str | None
     pause_alert_sent: bool
     pause_alert_error: str | None
+    abnormal_alert_sent_count: int
+    abnormal_alert_errors: list[str]
+    ignored_failure_count: int
+    abnormal_rules: list[dict[str, str | bool]]
     report_path: str | None
     started_at: str
     finished_at: str
@@ -146,6 +180,10 @@ class MultiRoomSchedulerResult:
             "pause_screenshot_path": self.pause_screenshot_path,
             "pause_alert_sent": self.pause_alert_sent,
             "pause_alert_error": self.pause_alert_error,
+            "abnormal_alert_sent_count": self.abnormal_alert_sent_count,
+            "abnormal_alert_errors": self.abnormal_alert_errors,
+            "ignored_failure_count": self.ignored_failure_count,
+            "abnormal_rules": self.abnormal_rules,
             "report_path": self.report_path,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
@@ -216,6 +254,58 @@ def load_multi_room_csv(
     return rooms
 
 
+def load_multi_room_abnormal_rules_csv(path: str | Path) -> dict[str, MultiRoomAbnormalRule]:
+    rules: dict[str, MultiRoomAbnormalRule] = {}
+    with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for line_number, row in enumerate(reader, start=2):
+            stop_reason = (row.get("stop_reason") or "").strip().lower()
+            if not stop_reason:
+                raise ValueError(f"abnormal rules csv line {line_number} requires stop_reason")
+            if stop_reason not in SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS:
+                supported = ", ".join(sorted(SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS))
+                raise ValueError(
+                    f"unsupported abnormal stop reason: {stop_reason}; supported values: {supported}"
+                )
+            enabled = parse_bool(row.get("enabled"), default=True)
+            if not enabled:
+                continue
+            if stop_reason in rules:
+                raise ValueError(f"abnormal rules csv line {line_number} duplicates stop_reason: {stop_reason}")
+            rules[stop_reason] = MultiRoomAbnormalRule(
+                stop_reason=stop_reason,
+                record=parse_bool(row.get("record"), default=True),
+                pause=parse_bool(row.get("pause"), default=False),
+                notify=parse_bool(row.get("notify"), default=False),
+                notes=(row.get("notes") or "").strip(),
+            )
+    return rules
+
+
+def build_default_multi_room_abnormal_rules(
+    pause_stop_reasons: set[str] | frozenset[str],
+) -> dict[str, MultiRoomAbnormalRule]:
+    return {
+        stop_reason: MultiRoomAbnormalRule(
+            stop_reason=stop_reason,
+            record=True,
+            pause=stop_reason in pause_stop_reasons,
+            notify=stop_reason in pause_stop_reasons,
+        )
+        for stop_reason in SUPPORTED_MULTI_ROOM_PAUSE_STOP_REASONS
+    }
+
+
+def select_multi_room_abnormal_rule(
+    stop_reason: str | None,
+    rules: Mapping[str, MultiRoomAbnormalRule],
+) -> MultiRoomAbnormalRule:
+    normalized = (stop_reason or "").strip().lower()
+    if normalized in rules:
+        return rules[normalized]
+    return MultiRoomAbnormalRule(stop_reason=normalized or "unknown", record=True, pause=False, notify=False)
+
+
 def run_multi_room_scheduler(
     *,
     rooms_csv: Path,
@@ -237,6 +327,8 @@ def run_multi_room_scheduler(
     before_capture_fn: Callable[[MultiRoomCaptureRoom], None] | None = None,
     pause_stop_reasons: set[str] | frozenset[str] | None = None,
     pause_alert_fn: Callable[[MultiRoomPauseEvent], None] | None = None,
+    abnormal_rules_csv: Path | None = None,
+    load_abnormal_rules_fn: Callable[[Path], dict[str, MultiRoomAbnormalRule]] | None = None,
     oss_storage=None,
     capture_record_writer: Callable | None = None,
 ) -> MultiRoomSchedulerResult:
@@ -256,8 +348,11 @@ def run_multi_room_scheduler(
     if unsupported_pause_stop_reasons:
         unsupported = ", ".join(sorted(unsupported_pause_stop_reasons))
         raise ValueError(f"unsupported pause stop reason: {unsupported}")
+    current_abnormal_rules = build_default_multi_room_abnormal_rules(pause_stop_reasons)
 
     rooms_csv = Path(rooms_csv)
+    abnormal_rules_csv = Path(abnormal_rules_csv) if abnormal_rules_csv is not None else None
+    abnormal_rules_loader = load_abnormal_rules_fn or load_multi_room_abnormal_rules_csv
     loader = load_rooms_fn
     started_at = now_fn()
     _require_timezone(started_at, "started_at")
@@ -271,8 +366,12 @@ def run_multi_room_scheduler(
     pause_event: MultiRoomPauseEvent | None = None
     pause_alert_sent = False
     pause_alert_error: str | None = None
+    abnormal_alert_sent_count = 0
+    abnormal_alert_errors: list[str] = []
+    ignored_failure_count = 0
+    attempt_count = 0
 
-    while pause_event is None and (max_captures is None or len(records) + len(failures) < max_captures):
+    while pause_event is None and (max_captures is None or attempt_count < max_captures):
         now = now_fn()
         _require_timezone(now, "now")
 
@@ -288,6 +387,8 @@ def run_multi_room_scheduler(
                 )
             )
             _apply_room_config(states, rooms, now, progress_fn)
+            if abnormal_rules_csv is not None:
+                current_abnormal_rules = abnormal_rules_loader(abnormal_rules_csv)
             config_reload_count += 1
             next_reload_at = now + timedelta(seconds=reload_seconds)
 
@@ -300,12 +401,14 @@ def run_multi_room_scheduler(
 
         if due_states:
             for state in due_states:
-                if max_captures is not None and len(records) + len(failures) >= max_captures:
+                if max_captures is not None and attempt_count >= max_captures:
                     break
                 room = state.room
                 capture_started_at = now_fn()
                 _require_timezone(capture_started_at, "capture_started_at")
                 _emit_progress(progress_fn, f"multi-room room {room.room_id} capture started at {capture_started_at.isoformat()}")
+                attempt_count += 1
+                rule_snapshot = current_abnormal_rules
                 try:
                     if before_capture_fn is not None:
                         before_capture_fn(room)
@@ -321,8 +424,11 @@ def run_multi_room_scheduler(
                         platform="douyin",
                         platform_room_id=room.room_id,
                         room_name=room.room_name,
-                        oss_storage=oss_storage,
-                        capture_record_writer=capture_record_writer,
+                        oss_storage=_build_conditional_oss_storage(oss_storage, rule_snapshot),
+                        capture_record_writer=_build_conditional_capture_record_writer(
+                            capture_record_writer,
+                            rule_snapshot,
+                        ),
                     )
                     records.append(record)
                     _emit_progress(progress_fn, f"multi-room room {room.room_id} capture success")
@@ -330,22 +436,48 @@ def run_multi_room_scheduler(
                     failure_stop_reason = getattr(exc, "stop_reason", exc.__class__.__name__)
                     failure_screenshot_path = getattr(exc, "screenshot_path", None)
                     failure_metadata_path = getattr(exc, "metadata_path", None)
-                    failures.append(
-                        BatchCaptureFailure(
-                            room_id=room.room_id,
-                            url=room.url,
-                            error_code=exc.__class__.__name__,
-                            error_message=str(exc),
-                            stop_reason=failure_stop_reason,
-                            screenshot_path=failure_screenshot_path,
-                            metadata_path=failure_metadata_path,
-                        )
+                    abnormal_rule = select_multi_room_abnormal_rule(failure_stop_reason, rule_snapshot)
+                    failure = BatchCaptureFailure(
+                        room_id=room.room_id,
+                        url=room.url,
+                        error_code=exc.__class__.__name__,
+                        error_message=str(exc),
+                        stop_reason=failure_stop_reason,
+                        screenshot_path=failure_screenshot_path,
+                        metadata_path=failure_metadata_path,
                     )
+                    if abnormal_rule.record:
+                        failures.append(failure)
+                    else:
+                        ignored_failure_count += 1
                     _emit_progress(
                         progress_fn,
                         f"multi-room room {room.room_id} capture failure {exc.__class__.__name__}: {exc}",
                     )
-                    if _should_pause_for_exception(exc, pause_stop_reasons):
+                    event = MultiRoomPauseEvent(
+                        account_id=account_id,
+                        room_id=room.room_id,
+                        url=room.url,
+                        stop_reason=failure_stop_reason,
+                        error_code=exc.__class__.__name__,
+                        error_message=str(exc),
+                        paused_at=now_fn().isoformat(),
+                        screenshot_path=failure_screenshot_path,
+                        action="paused" if abnormal_rule.pause else "detected",
+                    )
+                    if abnormal_rule.notify and pause_alert_fn is not None:
+                        alert_sent_for_event = False
+                        try:
+                            pause_alert_fn(event)
+                            abnormal_alert_sent_count += 1
+                            alert_sent_for_event = True
+                        except Exception as alert_exc:
+                            alert_error = f"{alert_exc.__class__.__name__}: {alert_exc}"
+                            abnormal_alert_errors.append(alert_error)
+                            _emit_progress(progress_fn, f"multi-room abnormal alert failed {alert_error}")
+                    else:
+                        alert_sent_for_event = False
+                    if abnormal_rule.pause:
                         paused_at = now_fn()
                         _require_timezone(paused_at, "paused_at")
                         pause_event = MultiRoomPauseEvent(
@@ -357,19 +489,16 @@ def run_multi_room_scheduler(
                             error_message=str(exc),
                             paused_at=paused_at.isoformat(),
                             screenshot_path=failure_screenshot_path,
+                            action="paused",
                         )
                         stop_reason = failure_stop_reason
                         _emit_progress(
                             progress_fn,
                             f"multi-room paused room_id={room.room_id} reason={failure_stop_reason}",
                         )
-                        if pause_alert_fn is not None:
-                            try:
-                                pause_alert_fn(pause_event)
-                                pause_alert_sent = True
-                            except Exception as alert_exc:
-                                pause_alert_error = f"{alert_exc.__class__.__name__}: {alert_exc}"
-                                _emit_progress(progress_fn, f"multi-room pause alert failed {pause_alert_error}")
+                        pause_alert_sent = alert_sent_for_event
+                        if abnormal_rule.notify and pause_alert_fn is not None and not alert_sent_for_event:
+                            pause_alert_error = abnormal_alert_errors[-1] if abnormal_alert_errors else None
                         break
                 finished_at = now_fn()
                 _require_timezone(finished_at, "capture_finished_at")
@@ -383,7 +512,7 @@ def run_multi_room_scheduler(
         sleep_for = _seconds_until_next_event(states, next_reload_at, now)
         sleep_fn(sleep_for)
 
-    if max_captures is not None and len(records) + len(failures) >= max_captures:
+    if max_captures is not None and attempt_count >= max_captures:
         stop_reason = "max_captures_reached"
 
     finished_at = now_fn()
@@ -399,7 +528,9 @@ def run_multi_room_scheduler(
         failure_count=len(failures),
         config_reload_count=config_reload_count,
         stop_reason=stop_reason,
-        pause_stop_reasons=sorted(pause_stop_reasons),
+        pause_stop_reasons=sorted(
+            rule.stop_reason for rule in current_abnormal_rules.values() if rule.pause
+        ),
         paused=pause_event is not None,
         paused_at=pause_event.paused_at if pause_event is not None else None,
         paused_room_id=pause_event.room_id if pause_event is not None else None,
@@ -408,6 +539,13 @@ def run_multi_room_scheduler(
         pause_screenshot_path=pause_event.screenshot_path if pause_event is not None else None,
         pause_alert_sent=pause_alert_sent,
         pause_alert_error=pause_alert_error,
+        abnormal_alert_sent_count=abnormal_alert_sent_count,
+        abnormal_alert_errors=abnormal_alert_errors,
+        ignored_failure_count=ignored_failure_count,
+        abnormal_rules=[
+            rule.to_dict()
+            for rule in sorted(current_abnormal_rules.values(), key=lambda candidate: candidate.stop_reason)
+        ],
         report_path=str(report_path) if report_path is not None else None,
         started_at=started_at.isoformat(),
         finished_at=finished_at.isoformat(),
@@ -471,7 +609,9 @@ def render_multi_room_report(result: MultiRoomSchedulerResult) -> str:
 
 - Success count: {result.success_count}
 - Failure count: {result.failure_count}
+- Ignored failure count: {result.ignored_failure_count}
 - Config reload count: {result.config_reload_count}
+- Abnormal alert sent count: {result.abnormal_alert_sent_count}
 
 ## Records
 
@@ -576,6 +716,46 @@ def parse_multi_room_pause_stop_reasons(value: str | None) -> frozenset[str]:
 
 def _should_pause_for_exception(exc: Exception, pause_stop_reasons: frozenset[str]) -> bool:
     return str(getattr(exc, "stop_reason", "")) in pause_stop_reasons
+
+
+class _ConditionalOssStorage:
+    def __init__(self, storage, rules: Mapping[str, MultiRoomAbnormalRule]) -> None:
+        self.storage = storage
+        self.rules = rules
+
+    def upload(self, metadata, screenshot_bytes: bytes) -> object | None:
+        if _should_record_metadata(metadata, self.rules):
+            return self.storage.upload(metadata, screenshot_bytes)
+        return None
+
+
+def _build_conditional_oss_storage(storage, rules: Mapping[str, MultiRoomAbnormalRule]):
+    if storage is None:
+        return None
+    return _ConditionalOssStorage(storage, rules)
+
+
+def _build_conditional_capture_record_writer(
+    writer: Callable | None,
+    rules: Mapping[str, MultiRoomAbnormalRule],
+) -> Callable | None:
+    if writer is None:
+        return None
+
+    def write_if_recordable(metadata) -> None:
+        if _should_record_metadata(metadata, rules):
+            writer(metadata)
+
+    return write_if_recordable
+
+
+def _should_record_metadata(metadata, rules: Mapping[str, MultiRoomAbnormalRule]) -> bool:
+    if getattr(metadata.status, "value", metadata.status) == "success":
+        return True
+    stop_reason = metadata.metadata_json.get("stop_reason") if metadata.metadata_json else None
+    if stop_reason is None:
+        stop_reason = getattr(metadata.status, "value", metadata.status)
+    return select_multi_room_abnormal_rule(str(stop_reason), rules).record
 
 
 def _yes_no(value: bool) -> str:

@@ -155,6 +155,11 @@ def build_parser() -> argparse.ArgumentParser:
             "abnormal_page, server_error, live_ended, all, none"
         ),
     )
+    multi_room.add_argument(
+        "--abnormal-rules-csv",
+        type=Path,
+        help="CSV rules that independently control record, pause, and ntfy notification per stop reason",
+    )
     multi_room.add_argument("--dry-run", action="store_true", help="Write sample PNGs without opening a browser")
     multi_room.add_argument("--headless", action="store_true", help="Run the browser in headless mode")
     multi_room.add_argument(
@@ -421,6 +426,7 @@ def main(argv: list[str] | None = None) -> int:
                 before_capture_fn=wait_controller.use_room,
                 pause_stop_reasons=pause_stop_reasons,
                 pause_alert_fn=pause_alert_fn,
+                abnormal_rules_csv=args.abnormal_rules_csv or config.multi_room_abnormal_rules_csv,
                 oss_storage=oss_storage,
                 capture_record_writer=capture_record_writer,
             )
@@ -431,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
-        return 0 if result.failure_count == 0 else 1
+        return 0 if result.failure_count == 0 and not result.paused else 1
 
     if args.command == "risk-probe-matrix":
         config = AppConfig.from_env()
@@ -528,7 +534,8 @@ def _build_pause_alert_fn(ntfy_url: str | None):
     client = NtfyAlertClient(ntfy_url)
 
     def send_pause_alert(event) -> None:
-        client.send_text("Douyin capture paused", event.alert_message())
+        title = event.alert_title() if hasattr(event, "alert_title") else "Douyin capture paused"
+        client.send_text(title, event.alert_message())
 
     return send_pause_alert
 
