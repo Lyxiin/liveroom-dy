@@ -73,15 +73,19 @@ If a configured stop reason is captured, the scheduler pauses all rooms, writes 
 Set these environment variables before running `capture-url` or `multi-room` when screenshots should be uploaded to OSS and written to PostgreSQL in real time:
 
 ```powershell
-$env:DATABASE_URL = "postgresql://capture_user:password@pgm-2zeixqyn767o3x3y.pg.rds.aliyuncs.com:5432/lexagent"
+$env:DATABASE_URL = "postgresql://CHANGE_ME_DB_USER:CHANGE_ME_DB_PASSWORD@pgm-2zeixqyn767o3x3y.pg.rds.aliyuncs.com:5432/lexagent"
 $env:OSS_ENDPOINT = "https://oss-cn-beijing.aliyuncs.com"
 $env:OSS_BUCKET = "lexsystem-raw"
 $env:OSS_ACCESS_KEY_ID = "your-access-key-id"
 $env:OSS_ACCESS_KEY_SECRET = "your-access-key-secret"
 $env:OSS_PUBLIC_BASE_URL = "https://lexsystem-raw.oss-cn-beijing.aliyuncs.com"
+$env:MULTI_ROOM_PAUSE_NTFY_URL = "https://ntfy.sh/your-private-topic"
+$env:MULTI_ROOM_PAUSE_STOP_REASONS = "login_required,blocked_or_verification,abnormal_page"
 ```
 
 Each capture writes a row to `live_room_capture_records` with `platform`, room URL, optional room name, capture timestamp, status, local path, OSS bucket/key/URL, checksum, screenshot size, final URL, title, and error fields. The Alembic-style migration template is at `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; copy it into `LexAgent/Backend` (`/mnt/cpfs1/backend` on ECS), adjust `down_revision` to the backend's current Alembic head, then run `alembic upgrade head`.
+
+A local ignored production env file has the same LexAgent resource defaults at `.env.production`. Fill only the `CHANGE_ME_*` secrets locally before a real OSS/DB run; do not commit that file.
 
 Production repository mapping:
 
