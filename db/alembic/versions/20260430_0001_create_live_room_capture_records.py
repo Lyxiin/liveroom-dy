@@ -11,6 +11,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision = "20260430_0001"
+# Replace this with LexAgent/Backend's latest Alembic revision before copying.
 down_revision = None
 branch_labels = None
 depends_on = None

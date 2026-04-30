@@ -122,18 +122,26 @@ When a configured stop reason appears, the scheduler pauses every room, records 
 
 ## PostgreSQL and OSS persistence
 
-To upload screenshots to OSS and write each capture to PostgreSQL in real time, set:
+To upload screenshots to the LexAgent OSS bucket and write each capture to PostgreSQL in real time, set:
 
 ```powershell
-$env:DATABASE_URL = "postgresql://capture_user:password@host:5432/douyin_capture"
-$env:OSS_ENDPOINT = "https://oss-cn-hangzhou.aliyuncs.com"
-$env:OSS_BUCKET = "douyin-capture-screenshots"
+$env:DATABASE_URL = "postgresql://capture_user:password@pgm-2zeixqyn767o3x3y.pg.rds.aliyuncs.com:5432/lexagent"
+$env:OSS_ENDPOINT = "https://oss-cn-beijing.aliyuncs.com"
+$env:OSS_BUCKET = "lexsystem-raw"
 $env:OSS_ACCESS_KEY_ID = "your-access-key-id"
 $env:OSS_ACCESS_KEY_SECRET = "your-access-key-secret"
-$env:OSS_PUBLIC_BASE_URL = "https://douyin-capture-screenshots.oss-cn-hangzhou.aliyuncs.com"
+$env:OSS_PUBLIC_BASE_URL = "https://lexsystem-raw.oss-cn-beijing.aliyuncs.com"
 ```
 
-The runtime writes to `live_room_capture_records`. The Alembic-style migration template is `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; update `down_revision` after copying it into the backend repository.
+The runtime writes to `live_room_capture_records`. The Alembic-style migration template is `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; copy it into `LexAgent/Backend` (`/mnt/cpfs1/backend` on ECS), set `down_revision` to the backend repository's current Alembic head, then run `alembic upgrade head`.
+
+Production repository mapping:
+
+- Backend: `https://github.com/LexAgent/Backend`, ECS path `/mnt/cpfs1/backend`
+- Frontend: `https://github.com/LexAgent/Frontend`, ECS path `/mnt/cpfs1/frontend`
+- Host-Agent: `https://github.com/LexAgent/Host-Agent`
+- OSS bucket: `lexsystem-raw` in `oss-cn-beijing`
+- RDS: PostgreSQL instance `pgm-2zeixqyn767o3x3y`
 
 ## 异常处理
 

@@ -73,15 +73,23 @@ If a configured stop reason is captured, the scheduler pauses all rooms, writes 
 Set these environment variables before running `capture-url` or `multi-room` when screenshots should be uploaded to OSS and written to PostgreSQL in real time:
 
 ```powershell
-$env:DATABASE_URL = "postgresql://capture_user:password@host:5432/douyin_capture"
-$env:OSS_ENDPOINT = "https://oss-cn-hangzhou.aliyuncs.com"
-$env:OSS_BUCKET = "douyin-capture-screenshots"
+$env:DATABASE_URL = "postgresql://capture_user:password@pgm-2zeixqyn767o3x3y.pg.rds.aliyuncs.com:5432/lexagent"
+$env:OSS_ENDPOINT = "https://oss-cn-beijing.aliyuncs.com"
+$env:OSS_BUCKET = "lexsystem-raw"
 $env:OSS_ACCESS_KEY_ID = "your-access-key-id"
 $env:OSS_ACCESS_KEY_SECRET = "your-access-key-secret"
-$env:OSS_PUBLIC_BASE_URL = "https://douyin-capture-screenshots.oss-cn-hangzhou.aliyuncs.com"
+$env:OSS_PUBLIC_BASE_URL = "https://lexsystem-raw.oss-cn-beijing.aliyuncs.com"
 ```
 
-Each capture writes a row to `live_room_capture_records` with `platform`, room URL, optional room name, capture timestamp, status, local path, OSS bucket/key/URL, checksum, screenshot size, final URL, title, and error fields. The Alembic-style migration template is at `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; adjust `down_revision` when copying it into the backend repository.
+Each capture writes a row to `live_room_capture_records` with `platform`, room URL, optional room name, capture timestamp, status, local path, OSS bucket/key/URL, checksum, screenshot size, final URL, title, and error fields. The Alembic-style migration template is at `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; copy it into `LexAgent/Backend` (`/mnt/cpfs1/backend` on ECS), adjust `down_revision` to the backend's current Alembic head, then run `alembic upgrade head`.
+
+Production repository mapping:
+
+- Backend: `https://github.com/LexAgent/Backend`, ECS path `/mnt/cpfs1/backend`
+- Frontend: `https://github.com/LexAgent/Frontend`, ECS path `/mnt/cpfs1/frontend`
+- Host-Agent: `https://github.com/LexAgent/Host-Agent`
+- OSS bucket: `lexsystem-raw` in `oss-cn-beijing`
+- RDS: PostgreSQL instance `pgm-2zeixqyn767o3x3y`
 
 ## 单直播间采集快速启动
 
