@@ -68,6 +68,21 @@ $env:MULTI_ROOM_PAUSE_STOP_REASONS = "login_required,blocked_or_verification,abn
 
 If a configured stop reason is captured, the scheduler pauses all rooms, writes pause details to JSON/report, and sends the ntfy notification. It does not try to solve or bypass verification. By default, "直播已结束" and "服务器开小差了" are not configured pause reasons, so the scheduler records them as failures and continues with the next room/round.
 
+## PostgreSQL and OSS persistence
+
+Set these environment variables before running `capture-url` or `multi-room` when screenshots should be uploaded to OSS and written to PostgreSQL in real time:
+
+```powershell
+$env:DATABASE_URL = "postgresql://capture_user:password@host:5432/douyin_capture"
+$env:OSS_ENDPOINT = "https://oss-cn-hangzhou.aliyuncs.com"
+$env:OSS_BUCKET = "douyin-capture-screenshots"
+$env:OSS_ACCESS_KEY_ID = "your-access-key-id"
+$env:OSS_ACCESS_KEY_SECRET = "your-access-key-secret"
+$env:OSS_PUBLIC_BASE_URL = "https://douyin-capture-screenshots.oss-cn-hangzhou.aliyuncs.com"
+```
+
+Each capture writes a row to `live_room_capture_records` with `platform`, room URL, optional room name, capture timestamp, status, local path, OSS bucket/key/URL, checksum, screenshot size, final URL, title, and error fields. The Alembic-style migration template is at `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; adjust `down_revision` when copying it into the backend repository.
+
 ## 单直播间采集快速启动
 
 推荐先使用专用骨架入口，默认按 `50s` 间隔采集 `3` 轮；每次截图前页面等待随机 `8~10s`：

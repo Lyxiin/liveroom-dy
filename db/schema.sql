@@ -58,3 +58,44 @@ create table if not exists capture_records (
     metadata_json jsonb not null default '{}'::jsonb,
     created_at timestamptz not null
 );
+
+create table if not exists live_room_capture_records (
+    id uuid primary key,
+    platform text not null,
+    platform_room_id text,
+    room_id text not null,
+    room_url text not null,
+    room_name text,
+    account_id text,
+    captured_at timestamptz not null,
+    status text not null,
+    stop_reason text,
+    error_code text,
+    error_message text,
+    screenshot_oss_bucket text,
+    screenshot_oss_key text,
+    screenshot_oss_url text,
+    local_path text,
+    screenshot_sha256 text,
+    screenshot_bytes bigint,
+    content_type text not null default 'image/png',
+    source_url text not null,
+    final_url text,
+    page_title text,
+    viewport_width integer not null,
+    viewport_height integer not null,
+    metadata_json jsonb not null default '{}'::jsonb,
+    created_at timestamptz not null
+);
+
+create index if not exists idx_live_room_capture_records_room_time
+    on live_room_capture_records (room_id, captured_at desc);
+
+create index if not exists idx_live_room_capture_records_platform_time
+    on live_room_capture_records (platform, captured_at desc);
+
+create index if not exists idx_live_room_capture_records_status_time
+    on live_room_capture_records (status, captured_at desc);
+
+create index if not exists idx_live_room_capture_records_stop_reason_time
+    on live_room_capture_records (stop_reason, captured_at desc);

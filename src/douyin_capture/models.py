@@ -52,13 +52,18 @@ class CaptureMetadata:
     source_url: str
     final_url: str | None = None
     page_title: str | None = None
+    platform: str = "douyin"
+    platform_room_id: str | None = None
+    room_name: str | None = None
     viewport_width: int = 1280
     viewport_height: int = 720
     oss_bucket: str | None = None
     oss_key: str | None = None
+    screenshot_oss_url: str | None = None
     local_path: str | None = None
     screenshot_sha256: str | None = None
     screenshot_bytes: int | None = None
+    content_type: str = "image/png"
     error_code: str | None = None
     error_message: str | None = None
     metadata_json: dict[str, Any] = field(default_factory=dict)

@@ -16,6 +16,7 @@ class ConfigTests(unittest.TestCase):
                 "OSS_BUCKET": "douyin-capture",
                 "OSS_ACCESS_KEY_ID": "access-key",
                 "OSS_ACCESS_KEY_SECRET": "access-secret",
+                "OSS_PUBLIC_BASE_URL": "https://cdn.example.com/screenshots",
                 "FEISHU_WEBHOOK_URL": "https://open.feishu.cn/open-apis/bot/v2/hook/token",
                 "MULTI_ROOM_PAUSE_NTFY_URL": "https://ntfy.sh/private-topic",
                 "MULTI_ROOM_PAUSE_STOP_REASONS": "login_required,live_ended",
@@ -31,6 +32,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.database_url, "postgresql://capture:secret@localhost:5432/capture")
         self.assertEqual(config.oss_endpoint, "https://oss-cn-hangzhou.aliyuncs.com")
         self.assertEqual(config.oss_bucket, "douyin-capture")
+        self.assertEqual(config.oss_public_base_url, "https://cdn.example.com/screenshots")
         self.assertEqual(config.feishu_webhook_url, "https://open.feishu.cn/open-apis/bot/v2/hook/token")
         self.assertEqual(config.multi_room_pause_ntfy_url, "https://ntfy.sh/private-topic")
         self.assertEqual(config.multi_room_pause_stop_reasons, "login_required,live_ended")

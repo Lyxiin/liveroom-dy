@@ -13,6 +13,7 @@ class AppConfig:
     oss_bucket: str | None
     oss_access_key_id: str | None
     oss_access_key_secret: str | None
+    oss_public_base_url: str | None
     feishu_webhook_url: str | None
     multi_room_pause_ntfy_url: str | None
     multi_room_pause_stop_reasons: str | None
@@ -44,6 +45,7 @@ class AppConfig:
             oss_bucket=source.get("OSS_BUCKET"),
             oss_access_key_id=source.get("OSS_ACCESS_KEY_ID"),
             oss_access_key_secret=source.get("OSS_ACCESS_KEY_SECRET"),
+            oss_public_base_url=source.get("OSS_PUBLIC_BASE_URL"),
             feishu_webhook_url=source.get("FEISHU_WEBHOOK_URL"),
             multi_room_pause_ntfy_url=source.get("MULTI_ROOM_PAUSE_NTFY_URL"),
             multi_room_pause_stop_reasons=source.get("MULTI_ROOM_PAUSE_STOP_REASONS"),

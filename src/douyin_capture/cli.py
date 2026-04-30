@@ -44,6 +44,8 @@ from douyin_capture.single_room import (
     random_page_wait_seconds,
     run_single_room_interval_ramp,
 )
+from douyin_capture.storage.oss import OssScreenshotStorage
+from douyin_capture.storage.postgres import PostgresLiveRoomCaptureRecordWriter
 from douyin_capture.time_utils import now_shanghai
 
 
@@ -243,6 +245,8 @@ def main(argv: list[str] | None = None) -> int:
         config = AppConfig.from_env()
         output_dir = args.output_dir or config.capture_output_dir
         profile_root = args.profile_root or config.browser_profile_root
+        oss_storage = _build_oss_storage(config)
+        capture_record_writer = _build_capture_record_writer(config)
         browser_worker = (
             DryRunBrowserWorker()
             if args.dry_run
@@ -262,6 +266,8 @@ def main(argv: list[str] | None = None) -> int:
                 output_dir=output_dir,
                 browser_worker=browser_worker,
                 viewport=config.viewport,
+                oss_storage=oss_storage,
+                capture_record_writer=capture_record_writer,
             )
         except (BrowserLaunchError, PatchrightUnavailableError) as exc:
             print(str(exc), file=sys.stderr)
@@ -380,6 +386,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         pause_alert_url = args.pause_ntfy_url or config.multi_room_pause_ntfy_url
         pause_alert_fn = _build_pause_alert_fn(pause_alert_url)
+        oss_storage = _build_oss_storage(config)
+        capture_record_writer = _build_capture_record_writer(config)
         browser_worker = (
             DryRunBrowserWorker()
             if args.dry_run
@@ -413,6 +421,8 @@ def main(argv: list[str] | None = None) -> int:
                 before_capture_fn=wait_controller.use_room,
                 pause_stop_reasons=pause_stop_reasons,
                 pause_alert_fn=pause_alert_fn,
+                oss_storage=oss_storage,
+                capture_record_writer=capture_record_writer,
             )
         except (BrowserLaunchError, PatchrightUnavailableError) as exc:
             print(str(exc), file=sys.stderr)
@@ -521,6 +531,46 @@ def _build_pause_alert_fn(ntfy_url: str | None):
         client.send_text("Douyin capture paused", event.alert_message())
 
     return send_pause_alert
+
+
+def _build_oss_storage(config: AppConfig):
+    if not any([config.oss_endpoint, config.oss_bucket, config.oss_access_key_id, config.oss_access_key_secret]):
+        return None
+    missing = [
+        name
+        for name, value in [
+            ("OSS_ENDPOINT", config.oss_endpoint),
+            ("OSS_BUCKET", config.oss_bucket),
+            ("OSS_ACCESS_KEY_ID", config.oss_access_key_id),
+            ("OSS_ACCESS_KEY_SECRET", config.oss_access_key_secret),
+        ]
+        if not value
+    ]
+    if missing:
+        raise ValueError(f"incomplete OSS configuration: {', '.join(missing)}")
+    import oss2
+
+    auth = oss2.Auth(config.oss_access_key_id, config.oss_access_key_secret)
+    bucket_client = oss2.Bucket(auth, config.oss_endpoint, config.oss_bucket)
+    return OssScreenshotStorage(
+        bucket_name=config.oss_bucket,
+        bucket_client=bucket_client,
+        public_base_url=config.oss_public_base_url
+        or _default_oss_public_base_url(config.oss_endpoint, config.oss_bucket),
+    )
+
+
+def _build_capture_record_writer(config: AppConfig):
+    if not config.database_url:
+        return None
+    return PostgresLiveRoomCaptureRecordWriter(config.database_url)
+
+
+def _default_oss_public_base_url(endpoint: str, bucket_name: str) -> str:
+    if "://" not in endpoint:
+        endpoint = f"https://{endpoint}"
+    scheme, host = endpoint.split("://", 1)
+    return f"{scheme}://{bucket_name}.{host.rstrip('/')}"
 
 
 def _default_multi_room_report_path() -> Path:

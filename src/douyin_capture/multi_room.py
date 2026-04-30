@@ -45,6 +45,7 @@ class MultiRoomCaptureRoom:
     interval_seconds: int = DEFAULT_MULTI_ROOM_INTERVAL_SECONDS
     wait_min_seconds: int = DEFAULT_MULTI_ROOM_WAIT_MIN_SECONDS
     wait_max_seconds: int = DEFAULT_MULTI_ROOM_WAIT_MAX_SECONDS
+    room_name: str | None = None
     notes: str = ""
 
     def to_dict(self) -> dict[str, str | int | bool]:
@@ -55,6 +56,7 @@ class MultiRoomCaptureRoom:
             "interval_seconds": self.interval_seconds,
             "wait_min_seconds": self.wait_min_seconds,
             "wait_max_seconds": self.wait_max_seconds,
+            "room_name": self.room_name or "",
             "notes": self.notes,
         }
 
@@ -207,6 +209,7 @@ def load_multi_room_csv(
                     interval_seconds=interval_seconds,
                     wait_min_seconds=wait_min_seconds,
                     wait_max_seconds=wait_max_seconds,
+                    room_name=(row.get("room_name") or row.get("name") or "").strip() or None,
                     notes=(row.get("notes") or "").strip(),
                 )
             )
@@ -234,6 +237,8 @@ def run_multi_room_scheduler(
     before_capture_fn: Callable[[MultiRoomCaptureRoom], None] | None = None,
     pause_stop_reasons: set[str] | frozenset[str] | None = None,
     pause_alert_fn: Callable[[MultiRoomPauseEvent], None] | None = None,
+    oss_storage=None,
+    capture_record_writer: Callable | None = None,
 ) -> MultiRoomSchedulerResult:
     if default_interval_seconds < 1:
         raise ValueError("default_interval_seconds must be at least 1")
@@ -313,6 +318,11 @@ def run_multi_room_scheduler(
                         now_fn=now_fn,
                         record_id_factory=record_id_factory,
                         viewport=viewport,
+                        platform="douyin",
+                        platform_room_id=room.room_id,
+                        room_name=room.room_name,
+                        oss_storage=oss_storage,
+                        capture_record_writer=capture_record_writer,
                     )
                     records.append(record)
                     _emit_progress(progress_fn, f"multi-room room {room.room_id} capture success")

@@ -35,6 +35,11 @@ class BrowserWorker(Protocol):
         pass
 
 
+class OssStorage(Protocol):
+    def upload(self, metadata: CaptureMetadata, screenshot_bytes: bytes) -> object:
+        pass
+
+
 class InvalidCaptureContentError(RuntimeError):
     def __init__(
         self,
@@ -63,8 +68,10 @@ class SingleCaptureResult:
     screenshot_sha256: str
     screenshot_bytes: int
     captured_at: str
+    oss_key: str | None = None
+    oss_url: str | None = None
 
-    def to_dict(self) -> dict[str, str | int]:
+    def to_dict(self) -> dict[str, str | int | None]:
         return {
             "record_id": self.record_id,
             "room_id": self.room_id,
@@ -75,6 +82,8 @@ class SingleCaptureResult:
             "screenshot_sha256": self.screenshot_sha256,
             "screenshot_bytes": self.screenshot_bytes,
             "captured_at": self.captured_at,
+            "oss_key": self.oss_key,
+            "oss_url": self.oss_url,
         }
 
 
@@ -128,6 +137,11 @@ def capture_single_url(
     now_fn: Callable[[], datetime] = now_shanghai,
     record_id_factory: Callable[[], str] | None = None,
     viewport: tuple[int, int] = (1280, 720),
+    platform: str = "douyin",
+    platform_room_id: str | None = None,
+    room_name: str | None = None,
+    oss_storage: OssStorage | None = None,
+    capture_record_writer: Callable[[CaptureMetadata], None] | None = None,
 ) -> SingleCaptureResult:
     captured_at = now_fn()
     if captured_at.tzinfo is None:
@@ -157,6 +171,9 @@ def capture_single_url(
             source_url=url,
             final_url=browser_result.final_url,
             page_title=browser_result.page_title,
+            platform=platform,
+            platform_room_id=platform_room_id,
+            room_name=room_name,
             viewport_width=viewport[0],
             viewport_height=viewport[1],
             error_code="InvalidCaptureContentError",
@@ -166,10 +183,14 @@ def capture_single_url(
                 "stop_reason": stop_reason,
             },
         )
-        saved = LocalCaptureStorage(output_dir).save(metadata, screenshot_bytes)
-
-        if temp_screenshot_path.exists() and str(temp_screenshot_path) != saved.local_path:
-            temp_screenshot_path.unlink()
+        saved = _persist_capture(
+            metadata=metadata,
+            screenshot_bytes=screenshot_bytes,
+            output_dir=output_dir,
+            temp_screenshot_path=temp_screenshot_path,
+            oss_storage=oss_storage,
+            capture_record_writer=capture_record_writer,
+        )
 
         raise InvalidCaptureContentError(
             error_message,
@@ -190,13 +211,20 @@ def capture_single_url(
         source_url=url,
         final_url=browser_result.final_url,
         page_title=browser_result.page_title,
+        platform=platform,
+        platform_room_id=platform_room_id,
+        room_name=room_name,
         viewport_width=viewport[0],
         viewport_height=viewport[1],
     )
-    saved = LocalCaptureStorage(output_dir).save(metadata, screenshot_bytes)
-
-    if temp_screenshot_path.exists() and str(temp_screenshot_path) != saved.local_path:
-        temp_screenshot_path.unlink()
+    saved = _persist_capture(
+        metadata=metadata,
+        screenshot_bytes=screenshot_bytes,
+        output_dir=output_dir,
+        temp_screenshot_path=temp_screenshot_path,
+        oss_storage=oss_storage,
+        capture_record_writer=capture_record_writer,
+    )
 
     return SingleCaptureResult(
         record_id=record_id,
@@ -208,7 +236,28 @@ def capture_single_url(
         screenshot_sha256=saved.screenshot_sha256,
         screenshot_bytes=saved.screenshot_bytes,
         captured_at=captured_at.isoformat(),
+        oss_key=metadata.oss_key,
+        oss_url=metadata.screenshot_oss_url,
     )
+
+
+def _persist_capture(
+    *,
+    metadata: CaptureMetadata,
+    screenshot_bytes: bytes,
+    output_dir: Path,
+    temp_screenshot_path: Path,
+    oss_storage: OssStorage | None,
+    capture_record_writer: Callable[[CaptureMetadata], None] | None,
+):
+    if oss_storage is not None:
+        oss_storage.upload(metadata, screenshot_bytes)
+    saved = LocalCaptureStorage(output_dir).save(metadata, screenshot_bytes)
+    if capture_record_writer is not None:
+        capture_record_writer(metadata)
+    if temp_screenshot_path.exists() and str(temp_screenshot_path) != saved.local_path:
+        temp_screenshot_path.unlink()
+    return saved
 
 
 def detect_abnormal_capture_page(browser_result: BrowserCaptureResult) -> str | None:

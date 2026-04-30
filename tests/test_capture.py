@@ -36,6 +36,19 @@ class FakeBrowserWorker:
         )
 
 
+class FakeOssStorage:
+    def __init__(self) -> None:
+        self.uploads: list[tuple[str, bytes]] = []
+
+    def upload(self, metadata, screenshot_bytes: bytes):
+        self.uploads.append((metadata.record_id, screenshot_bytes))
+        metadata.oss_bucket = "douyin-capture"
+        metadata.oss_key = f"douyin/live/test/{metadata.record_id}.png"
+        metadata.screenshot_oss_url = f"https://cdn.example.com/{metadata.oss_key}"
+        metadata.screenshot_sha256 = "oss-sha"
+        metadata.screenshot_bytes = len(screenshot_bytes)
+
+
 class CaptureTests(unittest.TestCase):
     def test_capture_single_url_writes_screenshot_and_metadata(self) -> None:
         output_dir = self._workspace_tmp("single-url-capture")
@@ -66,6 +79,39 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(saved_metadata["viewport_width"], 1280)
         self.assertEqual(saved_metadata["viewport_height"], 720)
         self.assertEqual(saved_metadata["screenshot_bytes"], len(PNG_BYTES))
+
+    def test_capture_single_url_uploads_oss_and_writes_database_record(self) -> None:
+        output_dir = self._workspace_tmp("single-url-remote-persist")
+        oss_storage = FakeOssStorage()
+        db_records = []
+
+        result = capture_single_url(
+            room_id="room-1",
+            url="https://live.douyin.com/room-1",
+            account_id="account-1",
+            output_dir=output_dir,
+            browser_worker=FakeBrowserWorker(),
+            now_fn=lambda: datetime(2026, 4, 28, 9, 5, 6, tzinfo=ZoneInfo("Asia/Shanghai")),
+            record_id_factory=lambda: "00000000-0000-0000-0000-000000000001",
+            viewport=(1280, 720),
+            platform="douyin",
+            room_name="直播间 A",
+            oss_storage=oss_storage,
+            capture_record_writer=lambda metadata: db_records.append(metadata.to_dict()),
+        )
+
+        saved_metadata = json.loads(Path(result.metadata_path).read_text(encoding="utf-8"))
+
+        self.assertEqual(len(oss_storage.uploads), 1)
+        self.assertEqual(len(db_records), 1)
+        self.assertEqual(
+            result.oss_url,
+            "https://cdn.example.com/douyin/live/test/00000000-0000-0000-0000-000000000001.png",
+        )
+        self.assertEqual(saved_metadata["platform"], "douyin")
+        self.assertEqual(saved_metadata["room_name"], "直播间 A")
+        self.assertEqual(saved_metadata["screenshot_oss_url"], result.oss_url)
+        self.assertEqual(db_records[0]["screenshot_oss_url"], result.oss_url)
 
     def test_capture_single_url_classifies_server_error_page_content(self) -> None:
         output_dir = self._workspace_tmp("single-url-abnormal-page")

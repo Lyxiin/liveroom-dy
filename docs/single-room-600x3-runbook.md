@@ -120,6 +120,21 @@ $env:MULTI_ROOM_PAUSE_STOP_REASONS = "login_required,blocked_or_verification,abn
 
 When a configured stop reason appears, the scheduler pauses every room, records pause details in JSON/report, and sends an ntfy notification for manual review. It does not solve or bypass verification. By default, "直播已结束" and "服务器开小差了" are not configured pause reasons, so the scheduler records them as failures and continues with the next room/round.
 
+## PostgreSQL and OSS persistence
+
+To upload screenshots to OSS and write each capture to PostgreSQL in real time, set:
+
+```powershell
+$env:DATABASE_URL = "postgresql://capture_user:password@host:5432/douyin_capture"
+$env:OSS_ENDPOINT = "https://oss-cn-hangzhou.aliyuncs.com"
+$env:OSS_BUCKET = "douyin-capture-screenshots"
+$env:OSS_ACCESS_KEY_ID = "your-access-key-id"
+$env:OSS_ACCESS_KEY_SECRET = "your-access-key-secret"
+$env:OSS_PUBLIC_BASE_URL = "https://douyin-capture-screenshots.oss-cn-hangzhou.aliyuncs.com"
+```
+
+The runtime writes to `live_room_capture_records`. The Alembic-style migration template is `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; update `down_revision` after copying it into the backend repository.
+
 ## 异常处理
 
 - 可以通过 `MULTI_ROOM_PAUSE_STOP_REASONS` 手动切换哪些异常会触发“暂停整个任务 + ntfy 提醒”。默认值是 `login_required,blocked_or_verification,abnormal_page`；如果想让“服务器开小差了”或直播已结束也暂停并通知，把 `server_error` 或 `live_ended` 加进去；如果只想记录不暂停，设为 `none`。
