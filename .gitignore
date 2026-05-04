@@ -20,6 +20,7 @@ env/
 # Runtime data
 data/
 .test-runtime/
+external/
 tmp*/
 write_probe.txt
 multi-room-abnormal-rules.csv

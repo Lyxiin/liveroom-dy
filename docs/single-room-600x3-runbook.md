@@ -135,7 +135,7 @@ The run log prints `multi-room abnormal rules loaded ...` and `multi-room abnorm
 To upload screenshots to the LexAgent OSS bucket and write each capture to PostgreSQL in real time, set:
 
 ```powershell
-$env:DATABASE_URL = "postgresql://CHANGE_ME_DB_USER:CHANGE_ME_DB_PASSWORD@pgm-2zeixqyn767o3x3y.pg.rds.aliyuncs.com:5432/lexagent"
+$env:DATABASE_URL = "postgresql://CHANGE_ME_DB_USER:CHANGE_ME_DB_PASSWORD@127.0.0.1:5432/lexagent"
 $env:OSS_ENDPOINT = "https://oss-cn-beijing.aliyuncs.com"
 $env:OSS_BUCKET = "lexsystem-raw"
 $env:OSS_ACCESS_KEY_ID = "your-access-key-id"
@@ -146,7 +146,7 @@ $env:MULTI_ROOM_PAUSE_STOP_REASONS = "login_required,blocked_or_verification,abn
 $env:MULTI_ROOM_ABNORMAL_RULES_CSV = ".\multi-room-abnormal-rules.csv"
 ```
 
-The runtime writes to `live_room_capture_records`. The Alembic-style migration template is `db/alembic/versions/20260430_0001_create_live_room_capture_records.py`; copy it into `LexAgent/Backend` (`/mnt/cpfs1/backend` on ECS), set `down_revision` to the backend repository's current Alembic head, then run `alembic upgrade head`.
+The runtime writes to `live_room_capture_records`. The Backend Alembic migration is `external/Backend/alembic/versions/055_add_live_room_capture_records.py`; deploy it to `LexAgent/Backend` (`/mnt/cpfs1/backend` on ECS), then run `alembic upgrade head`. See `docs/live-room-db-oss-runbook.md` for the local RDS tunnel, OSS settings, capture command, and verification query.
 
 A local ignored production env file has the same LexAgent resource defaults at `.env.production`. Fill only the `CHANGE_ME_*` secrets locally before a real OSS/DB run; do not commit that file.
 
